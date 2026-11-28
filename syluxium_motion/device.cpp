@@ -72,8 +72,8 @@ Device::Device(const DeviceOptions& opts)
 
     uint32_t apiVersion = VK_API_VERSION_1_0;
     if (l.vkEnumerateInstanceVersion) l.vkEnumerateInstanceVersion(&apiVersion);
-    if (apiVersion < VK_API_VERSION_1_2)
-        throw std::runtime_error("the Vulkan loader is older than 1.2");
+    if (apiVersion < VK_API_VERSION_1_1)
+        throw std::runtime_error("the Vulkan loader is older than 1.1");
     compat_ = std::getenv("SYLUXIUM_MOTION_COMPAT") != nullptr;
     instanceApi_ = compat_ ? VK_API_VERSION_1_2 : std::min<uint32_t>(apiVersion, VK_API_VERSION_1_3);
 
@@ -142,7 +142,7 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
         VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
         VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
         vki_.vkGetPhysicalDeviceProperties2(pd, &p2);
-        if (p2.properties.apiVersion < VK_API_VERSION_1_2) continue;
+        if (p2.properties.apiVersion < VK_API_VERSION_1_1) continue;
         if (!uuid.empty() && uuidHex(id.deviceUUID) == uuid) {
             physical_ = pd;
             break;
@@ -153,7 +153,7 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
         if (!uuid.empty()) std::fprintf(stderr, "syluxium-motion: GPU %s not found, using the first suitable GPU\n", uuid.c_str());
         physical_ = fallback;
     }
-    if (!physical_) throw std::runtime_error("no GPU with Vulkan 1.2 or newer found");
+    if (!physical_) throw std::runtime_error("no GPU with Vulkan 1.1 or newer found");
 
     VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
@@ -164,6 +164,10 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
     timestampPeriod_ = p2.properties.limits.timestampPeriod;
     uboAlign_ = std::max<VkDeviceSize>(p2.properties.limits.minUniformBufferOffsetAlignment, 16);
     vki_.vkGetPhysicalDeviceMemoryProperties(physical_, &memProps_);
+    VkFormatProperties fp{};
+    vki_.vkGetPhysicalDeviceFormatProperties(physical_, VK_FORMAT_R32G32_SFLOAT, &fp);
+    flow16_ = !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ||
+              std::getenv("SYLUXIUM_MOTION_FLOW16") != nullptr;
 }
 
 void Device::createDevice() {
@@ -200,6 +204,12 @@ void Device::createDevice() {
                              : haveExt.count(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) ? VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
                                                                                 : nullptr;
     const bool core13 = deviceApi_ >= VK_API_VERSION_1_3;
+    const bool legacy = deviceApi_ < VK_API_VERSION_1_2;
+    if (legacy) {
+        if (!haveExt.count(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) throw std::runtime_error(name_ + " lacks timeline semaphores");
+        exts.push_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
+    }
+    const bool f16Ext = legacy && haveExt.count(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
     const bool sync2Ext = !core13 && !compat_ && haveExt.count(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
 
     VkPhysicalDeviceRobustness2FeaturesEXT haveRob{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
@@ -209,14 +219,19 @@ void Device::createDevice() {
     void* after12 = core13 ? static_cast<void*>(&have13) : static_cast<void*>(&haveSync);
     if (!core13 && !sync2Ext) after12 = robustness ? static_cast<void*>(&haveRob) : nullptr;
     VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, after12};
-    VkPhysicalDevicePresentTimingFeaturesEXT havePt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT, &have12};
+    VkPhysicalDeviceShaderFloat16Int8Features haveF16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, after12};
+    VkPhysicalDeviceTimelineSemaphoreFeatures haveTl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+                                                     f16Ext ? static_cast<void*>(&haveF16) : after12};
+    void* haveBase = legacy ? static_cast<void*>(&haveTl) : static_cast<void*>(&have12);
+    VkPhysicalDevicePresentTimingFeaturesEXT havePt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT, haveBase};
     VkPhysicalDevicePresentId2FeaturesKHR haveId2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR, &havePt};
-    VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, timingExts ? static_cast<void*>(&haveId2)
-                                                                                           : static_cast<void*>(&have12)};
+    VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, timingExts ? static_cast<void*>(&haveId2) : haveBase};
     vki_.vkGetPhysicalDeviceFeatures2(physical_, &have);
     timingExts = timingExts && havePt.presentTiming && haveId2.presentId2;
     nullDescriptor_ = robustness && haveRob.nullDescriptor;
-    if (!have12.timelineSemaphore) throw std::runtime_error(name_ + " lacks timeline semaphores");
+    if (!(legacy ? haveTl.timelineSemaphore : have12.timelineSemaphore)) throw std::runtime_error(name_ + " lacks timeline semaphores");
+    float16_ = (legacy ? (f16Ext && haveF16.shaderFloat16) : have12.shaderFloat16) && std::getenv("SYLUXIUM_MOTION_NO_FP16") == nullptr;
+    if (f16Ext && float16_) exts.push_back(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
     sync2_ = core13 && have13.synchronization2 && !compat_ ? 0 : sync2Ext && haveSync.synchronization2 ? 1 : 2;
     if (nullDescriptor_) exts.push_back(robustness);
     if (sync2_ == 1) exts.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
@@ -236,7 +251,14 @@ void Device::createDevice() {
                                  : (nullDescriptor_ ? static_cast<void*>(&rob) : nullptr);
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, next12};
     f12.timelineSemaphore = VK_TRUE;
-    VkPhysicalDevicePresentTimingFeaturesEXT pt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT, &f12};
+    f12.shaderFloat16 = float16_;
+    VkPhysicalDeviceShaderFloat16Int8Features f16F{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, next12};
+    f16F.shaderFloat16 = VK_TRUE;
+    VkPhysicalDeviceTimelineSemaphoreFeatures tlF{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+                                                  f16Ext && float16_ ? static_cast<void*>(&f16F) : next12};
+    tlF.timelineSemaphore = VK_TRUE;
+    void* base = legacy ? static_cast<void*>(&tlF) : static_cast<void*>(&f12);
+    VkPhysicalDevicePresentTimingFeaturesEXT pt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT, base};
     pt.presentTiming = VK_TRUE;
     pt.presentAtRelativeTime = havePt.presentAtRelativeTime;
     VkPhysicalDevicePresentId2FeaturesKHR id2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR, &pt};
@@ -247,8 +269,7 @@ void Device::createDevice() {
         exts.push_back(calibrated);
         presentTiming_ = true;
     }
-    VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, timingExts ? static_cast<void*>(&id2)
-                                                                                        : static_cast<void*>(&f12)};
+    VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, timingExts ? static_cast<void*>(&id2) : base};
     f.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
     f.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
     f.features.shaderStorageImageExtendedFormats = have.features.shaderStorageImageExtendedFormats;

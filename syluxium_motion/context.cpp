@@ -242,7 +242,8 @@ void Context::buildFlowGraph() {
     const uint32_t G = opts_.generated;
     const VkExtent2D full = opts_.extent;
 
-    if (!dev_.nullDescriptor()) zero_ = makeImage({1, 1}, kRG32F);
+    const VkFormat flowFormat = dev_.flow16() ? VK_FORMAT_R16G16_SFLOAT : kRG32F;
+    if (!dev_.nullDescriptor()) zero_ = makeImage({1, 1}, flowFormat);
     for (int i = 0; i < 2; ++i) inputs_[i] = *makeImage(full, frameFormat_, opts_.exportable);
     for (int i = 0; i < 2; ++i)
         depthInputs_[i] = *makeImage(opts_.depth ? full : VkExtent2D{1, 1}, kR32F, opts_.depth && opts_.exportable);
@@ -264,9 +265,9 @@ void Context::buildFlowGraph() {
         for (const auto& e : levels) p.push_back(makeImage(e, kRG16F));
     Group raw, tmp, smooth;
     for (const auto& e : levels) {
-        raw.push_back(makeImage(grid(e), kRG32F));
-        tmp.push_back(makeImage(grid(e), kRG32F));
-        smooth.push_back(makeImage(grid(e), kRG32F));
+        raw.push_back(makeImage(grid(e), flowFormat));
+        tmp.push_back(makeImage(grid(e), flowFormat));
+        smooth.push_back(makeImage(grid(e), flowFormat));
     }
     debugImages_.push_back({"input0", &inputs_[0]});
     debugImages_.push_back({"input1", &inputs_[1]});
@@ -274,8 +275,9 @@ void Context::buildFlowGraph() {
     std::vector<Image*> flowOut(L);
 
     std::array<Image*, 2> still{makeImage(full, kR8), makeImage(full, kR8)};
-    Image* refined = makeImage(levels[0], kRG32F);
+    Image* refined = makeImage(levels[0], flowFormat);
     const bool refine = std::getenv("SYLUXIUM_MOTION_NO_REFINE") == nullptr;
+    const bool noWide = std::getenv("SYLUXIUM_MOTION_NO_WIDE") != nullptr;
     const VkDeviceSize ubo = uboSlot(0.5f);
     const size_t gainLevel = std::min<size_t>(4, L - 1);
     for (uint32_t f = 0; f < kPhases; ++f) {
@@ -291,7 +293,7 @@ void Context::buildFlowGraph() {
             const int passes = l == 0 ? 2 : l == 1 ? 2 : l == 2 ? 1 : 0;
             Image* from = raw[l];
             Image* to = tmp[l];
-            add(list, L >= 3 && l == L - 2 ? "flow.search.wide" : "flow.search", Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(coarse).tex(smooth[0]).out(from),
+            add(list, L >= 3 && l == L - 2 && !noWide ? "flow.search.wide" : "flow.search", Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(coarse).tex(smooth[0]).out(from),
                 grid(levels[l]), 8);
             for (int i = 0; i < passes; ++i) {
                 add(list, "flow.prop", Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(from).out(to),

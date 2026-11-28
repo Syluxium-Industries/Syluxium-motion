@@ -7,7 +7,7 @@ layout(binding = 0) uniform sampler smp;
 layout(binding = 1) uniform texture2D prevL;
 layout(binding = 2) uniform texture2D curL;
 layout(binding = 3) uniform texture2D src;
-layout(binding = 4, rg32f) uniform writeonly image2D dst;
+layout(binding = 4) uniform writeonly image2D dst;
 
 const int kBlock = 4;
 const float kUnknown = 0.02;

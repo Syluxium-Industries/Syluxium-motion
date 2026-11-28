@@ -24,7 +24,7 @@ foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;sear
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_${srcname}.comp)
     add_custom_command(
         OUTPUT ${SM_SPV}/flow_${name}_spv.hpp
-        COMMAND ${SYLUXIUM_MOTION_GLSLC} --target-env=vulkan1.2 -O ${flags} ${src} -o ${SM_SPV}/flow_${name}.spv
+        COMMAND ${SYLUXIUM_MOTION_GLSLC} --target-env=vulkan1.1 -O ${flags} ${src} -o ${SM_SPV}/flow_${name}.spv
         COMMAND ${CMAKE_COMMAND} -DIN=${SM_SPV}/flow_${name}.spv -DOUT=${SM_SPV}/flow_${name}_spv.hpp
                 -DNAME=kFlow_${name} -P ${SM_EMBED}
         DEPENDS ${src} ${SM_COMMON} ${SM_EMBED}

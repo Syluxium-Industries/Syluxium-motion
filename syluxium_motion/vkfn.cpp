@@ -159,6 +159,7 @@ VKAPI_ATTR VkResult VKAPI_CALL submit2Shim(VkQueue queue, uint32_t count, const 
 void loadDeviceFns(const InstanceFns& inst, VkDevice device, DeviceFns& out, int sync2) {
 #define LOAD(name)                                                                  \
     out.name = reinterpret_cast<PFN_##name>(inst.vkGetDeviceProcAddr(device, #name)); \
+    if (!out.name) out.name = reinterpret_cast<PFN_##name>(inst.vkGetDeviceProcAddr(device, #name "KHR")); \
     if (!out.name) throw std::runtime_error("missing Vulkan device function " #name);
     SYLUXIUM_MOTION_VK_DEVICE_FNS(LOAD)
 #undef LOAD
