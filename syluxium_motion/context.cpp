@@ -419,7 +419,7 @@ void Context::oneShotSubmit(VkCommandBuffer cb, const VkSemaphoreSubmitInfo* wai
         std::lock_guard g(dev_.submitLock());
         check(vk.vkQueueSubmit2(dev_.queue(), 1, &si, oneShotFence_), "submit");
     }
-    check(vk.vkWaitForFences(dev_.handle(), 1, &oneShotFence_, VK_TRUE, 5'000'000'000ull), "wait (one-shot)");
+    check(vk.vkWaitForFences(dev_.handle(), 1, &oneShotFence_, VK_TRUE, dev_.patience(5'000'000'000ull)), "wait (one-shot)");
 }
 
 void Context::initLayouts() {
@@ -571,7 +571,7 @@ void Context::submit(uint64_t k, uint32_t count, const float* times) {
             wi.semaphoreCount = 1;
             wi.pSemaphores = &timeline_;
             wi.pValues = &v;
-            check(vk.vkWaitSemaphores(dev_.handle(), &wi, 1'000'000'000ull), "wait for uniform slot");
+            check(vk.vkWaitSemaphores(dev_.handle(), &wi, dev_.patience(1'000'000'000ull)), "wait for uniform slot");
         }
         for (uint32_t p = 0; p < count; ++p) {
             const float t = std::clamp(times[p], 0.0f, 1.0f);
@@ -710,7 +710,7 @@ void Context::testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline_;
         wi.pValues = &v;
-        check(dev_.vk().vkWaitSemaphores(dev_.handle(), &wi, 5'000'000'000ull), "wait for previous frame");
+        check(dev_.vk().vkWaitSemaphores(dev_.handle(), &wi, dev_.patience(5'000'000'000ull)), "wait for previous frame");
     }
     Staging st(dev_, rgba.size());
     std::memcpy(st.map, rgba.data(), rgba.size());

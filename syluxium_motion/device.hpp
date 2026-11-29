@@ -66,6 +66,8 @@ public:
     bool nullDescriptor() const { return nullDescriptor_; }
     bool float16() const { return float16_; }
     bool flow16() const { return flow16_; }
+    bool software() const { return software_; }
+    uint64_t patience(uint64_t ns) const { return software_ ? ns * 120 : ns; }
     uint32_t apiVersion() const { return deviceApi_; }
     int sync2Mode() const { return sync2_; }
     bool canPresent() const { return present_; }
@@ -102,7 +104,7 @@ private:
     std::array<uint8_t, 16> uuid_{};
     bool performance_ = false;
     bool interop_ = true;
-    bool compat_ = false, nullDescriptor_ = false, float16_ = false, flow16_ = false;
+    bool compat_ = false, nullDescriptor_ = false, float16_ = false, flow16_ = false, software_ = false;
     int sync2_ = 0;
     uint32_t instanceApi_ = 0, deviceApi_ = 0;
     bool hostImport_ = false;

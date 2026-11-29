@@ -138,6 +138,7 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
     if (pds.empty()) throw std::runtime_error("no Vulkan GPUs");
 
     VkPhysicalDevice fallback = VK_NULL_HANDLE;
+    const bool software = std::getenv("SYLUXIUM_MOTION_SOFTWARE") != nullptr;
     for (auto pd : pds) {
         VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
         VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
@@ -147,7 +148,7 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
             physical_ = pd;
             break;
         }
-        if (!fallback && p2.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) fallback = pd;
+        if (!fallback && (software || p2.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)) fallback = pd;
     }
     if (!physical_) {
         if (!uuid.empty()) std::fprintf(stderr, "syluxium-motion: GPU %s not found, using the first suitable GPU\n", uuid.c_str());
@@ -159,6 +160,7 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
     vki_.vkGetPhysicalDeviceProperties2(physical_, &p2);
     name_ = p2.properties.deviceName;
+    software_ = p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     deviceApi_ = std::min(p2.properties.apiVersion, instanceApi_);
     std::memcpy(uuid_.data(), id.deviceUUID, 16);
     timestampPeriod_ = p2.properties.limits.timestampPeriod;
