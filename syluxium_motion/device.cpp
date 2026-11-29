@@ -199,9 +199,7 @@ void Device::createDevice() {
         if (haveExt.count(e)) exts.push_back(e);
         else if (interop_) throw std::runtime_error(std::string(name_) + " lacks " + e);
     }
-    if (wantHostImport_) {
-        if (!haveExt.count(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME))
-            throw std::runtime_error(name_ + " can't import host memory (VK_EXT_external_memory_host)");
+    if (wantHostImport_ && haveExt.count(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
         exts.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
         hostImport_ = true;
     }
