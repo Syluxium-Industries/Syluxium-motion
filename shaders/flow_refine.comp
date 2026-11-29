@@ -7,7 +7,11 @@ layout(binding = 0) uniform sampler smp;
 layout(binding = 1) uniform texture2D prevL;
 layout(binding = 2) uniform texture2D curL;
 layout(binding = 3) uniform texture2D blocks;
+#ifdef FLOW_FMT
+layout(binding = 4, FLOW_FMT) uniform writeonly image2D dst;
+#else
 layout(binding = 4) uniform writeonly image2D dst;
+#endif
 
 const int kWin = 2;
 const float kSwitch = 0.70;

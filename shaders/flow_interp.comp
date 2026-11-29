@@ -15,7 +15,11 @@ layout(binding = 7) uniform texture2D still;
 layout(binding = 8) uniform texture2D stillBefore;
 layout(binding = 9) uniform texture2D prevD;
 layout(binding = 10) uniform texture2D curD;
+#ifdef OUT_FMT
+layout(binding = 11, OUT_FMT) uniform writeonly image2D dst;
+#else
 layout(binding = 11) uniform writeonly image2D dst;
+#endif
 
 const int kCands = 10;
 const float kReach = 12.0;

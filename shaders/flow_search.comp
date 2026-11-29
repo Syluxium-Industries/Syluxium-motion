@@ -8,7 +8,11 @@ layout(binding = 1) uniform texture2D prevL;
 layout(binding = 2) uniform texture2D curL;
 layout(binding = 3) uniform texture2D coarse;
 layout(binding = 4) uniform texture2D history;
+#ifdef FLOW_FMT
+layout(binding = 5, FLOW_FMT) uniform writeonly image2D dst;
+#else
 layout(binding = 5) uniform writeonly image2D dst;
+#endif
 
 const int kBlock = 4;
 const float kUnknown = 0.02;

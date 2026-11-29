@@ -17,10 +17,17 @@ set(SM_EMBED ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake)
 set(SM_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_common.glsl)
 set(SM_EMBEDDED)
 foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;search" "prop;;prop"
-             "smooth;;smooth" "refine;;refine" "interp;;interp" "still;;still")
+             "smooth;;smooth" "refine;;refine" "interp;;interp" "still;;still"
+             "search_f32;-DFLOW_FMT=rg32f;search" "search_f16;-DFLOW_FMT=rg16f;search"
+             "search_wide_f32;-DWIDE -DFLOW_FMT=rg32f;search" "search_wide_f16;-DWIDE -DFLOW_FMT=rg16f;search"
+             "prop_f32;-DFLOW_FMT=rg32f;prop" "prop_f16;-DFLOW_FMT=rg16f;prop"
+             "smooth_f32;-DFLOW_FMT=rg32f;smooth" "smooth_f16;-DFLOW_FMT=rg16f;smooth"
+             "refine_f32;-DFLOW_FMT=rg32f;refine" "refine_f16;-DFLOW_FMT=rg16f;refine"
+             "interp_rgba8;-DOUT_FMT=rgba8;interp" "interp_rgba16f;-DOUT_FMT=rgba16f;interp")
     list(GET spec 0 name)
     list(GET spec 1 flags)
     list(GET spec 2 srcname)
+    separate_arguments(flags)
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_${srcname}.comp)
     add_custom_command(
         OUTPUT ${SM_SPV}/flow_${name}_spv.hpp

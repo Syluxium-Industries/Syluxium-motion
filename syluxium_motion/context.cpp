@@ -313,12 +313,16 @@ void Context::buildFlowGraph() {
                 levels[0], 8);
             interpFlow = refined;
         }
+        const char* interpName = dev_.formatless() ? "flow.interp" : frameFormat_ == kRGBA8 ? "flow.interp.rgba8"
+                                 : frameFormat_ == kRGBA16F ? "flow.interp.rgba16f" : nullptr;
+        if (!interpName)
+            throw std::runtime_error(dev_.name() + " needs RGBA8 or RGBA16F frames (it can't write to images of other formats)");
         main_[f].resize(G);
         for (uint32_t p = 0; p < G; ++p) {
             const float t = float(p + 1) / float(G + 1);
             const VkDeviceSize slot = uboSlot(t, true);
             timeSlots_[f].push_back(slot);
-            add(main_[f][p], "flow.interp",
+            add(main_[f][p], interpName,
                 Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur])
                     .tex(interpFlow).tex(pyr[prev][gainLevel]).tex(pyr[cur][gainLevel]).tex(still[cur]).tex(still[prev])
                     .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).out(&outputs_[p]), full, 8);

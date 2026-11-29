@@ -13,6 +13,18 @@
 #include "flow_smooth_spv.hpp"
 #include "flow_refine_spv.hpp"
 #include "flow_still_spv.hpp"
+#include "flow_search_f32_spv.hpp"
+#include "flow_search_f16_spv.hpp"
+#include "flow_search_wide_f32_spv.hpp"
+#include "flow_search_wide_f16_spv.hpp"
+#include "flow_prop_f32_spv.hpp"
+#include "flow_prop_f16_spv.hpp"
+#include "flow_smooth_f32_spv.hpp"
+#include "flow_smooth_f16_spv.hpp"
+#include "flow_refine_f32_spv.hpp"
+#include "flow_refine_f16_spv.hpp"
+#include "flow_interp_rgba8_spv.hpp"
+#include "flow_interp_rgba16f_spv.hpp"
 
 
 #include <cstdio>
@@ -161,6 +173,8 @@ void Device::pickPhysicalDevice(const std::string& uuid) {
     vki_.vkGetPhysicalDeviceProperties2(physical_, &p2);
     name_ = p2.properties.deviceName;
     software_ = p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    patience_ = software_ ? 120 : 1;
+    if (const char* p = std::getenv("SYLUXIUM_MOTION_PATIENCE")) patience_ = uint64_t(std::clamp(std::atoi(p), 1, 600));
     deviceApi_ = std::min(p2.properties.apiVersion, instanceApi_);
     std::memcpy(uuid_.data(), id.deviceUUID, 16);
     timestampPeriod_ = p2.properties.limits.timestampPeriod;
@@ -237,8 +251,7 @@ void Device::createDevice() {
     sync2_ = core13 && have13.synchronization2 && !compat_ ? 0 : sync2Ext && haveSync.synchronization2 ? 1 : 2;
     if (nullDescriptor_) exts.push_back(robustness);
     if (sync2_ == 1) exts.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
-    if (!have.features.shaderStorageImageWriteWithoutFormat)
-        throw std::runtime_error(name_ + " lacks shaderStorageImageWriteWithoutFormat");
+    formatless_ = have.features.shaderStorageImageWriteWithoutFormat && std::getenv("SYLUXIUM_MOTION_FORMATS") == nullptr;
 
     VkPhysicalDeviceRobustness2FeaturesEXT rob{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
     rob.nullDescriptor = VK_TRUE;
@@ -272,7 +285,7 @@ void Device::createDevice() {
         presentTiming_ = true;
     }
     VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, timingExts ? static_cast<void*>(&id2) : base};
-    f.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+    f.features.shaderStorageImageWriteWithoutFormat = formatless_ ? VK_TRUE : VK_FALSE;
     f.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
     f.features.shaderStorageImageExtendedFormats = have.features.shaderStorageImageExtendedFormats;
 
@@ -393,17 +406,34 @@ void Device::buildPipelines() {
     const std::array<uint32_t, 3> wg{8, 8, 1};
     addPipeline("flow.luma", kFlow_luma, std::size(kFlow_luma), spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.down", kFlow_down, std::size(kFlow_down), spec({K::Sampler, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.search", kFlow_search, std::size(kFlow_search),
-                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.search.wide", kFlow_search_wide, std::size(kFlow_search_wide),
-                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.prop", kFlow_prop, std::size(kFlow_prop),
-                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.smooth", kFlow_smooth, std::size(kFlow_smooth), spec({K::Sampler, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.refine", kFlow_refine, std::size(kFlow_refine),
-                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
-    addPipeline("flow.interp", kFlow_interp, std::size(kFlow_interp),
-                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    const auto searchSpec = spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage});
+    const auto propSpec = spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage});
+    const auto smoothSpec = spec({K::Sampler, K::SampledImage, K::StorageImage});
+    const auto interpSpec = spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage});
+    if (formatless_) {
+        addPipeline("flow.search", kFlow_search, std::size(kFlow_search), searchSpec, wg);
+        addPipeline("flow.search.wide", kFlow_search_wide, std::size(kFlow_search_wide), searchSpec, wg);
+        addPipeline("flow.prop", kFlow_prop, std::size(kFlow_prop), propSpec, wg);
+        addPipeline("flow.smooth", kFlow_smooth, std::size(kFlow_smooth), smoothSpec, wg);
+        addPipeline("flow.refine", kFlow_refine, std::size(kFlow_refine), propSpec, wg);
+        addPipeline("flow.interp", kFlow_interp, std::size(kFlow_interp), interpSpec, wg);
+    } else if (flow16_) {
+        addPipeline("flow.search", kFlow_search_f16, std::size(kFlow_search_f16), searchSpec, wg);
+        addPipeline("flow.search.wide", kFlow_search_wide_f16, std::size(kFlow_search_wide_f16), searchSpec, wg);
+        addPipeline("flow.prop", kFlow_prop_f16, std::size(kFlow_prop_f16), propSpec, wg);
+        addPipeline("flow.smooth", kFlow_smooth_f16, std::size(kFlow_smooth_f16), smoothSpec, wg);
+        addPipeline("flow.refine", kFlow_refine_f16, std::size(kFlow_refine_f16), propSpec, wg);
+    } else {
+        addPipeline("flow.search", kFlow_search_f32, std::size(kFlow_search_f32), searchSpec, wg);
+        addPipeline("flow.search.wide", kFlow_search_wide_f32, std::size(kFlow_search_wide_f32), searchSpec, wg);
+        addPipeline("flow.prop", kFlow_prop_f32, std::size(kFlow_prop_f32), propSpec, wg);
+        addPipeline("flow.smooth", kFlow_smooth_f32, std::size(kFlow_smooth_f32), smoothSpec, wg);
+        addPipeline("flow.refine", kFlow_refine_f32, std::size(kFlow_refine_f32), propSpec, wg);
+    }
+    if (!formatless_) {
+        addPipeline("flow.interp.rgba8", kFlow_interp_rgba8, std::size(kFlow_interp_rgba8), interpSpec, wg);
+        addPipeline("flow.interp.rgba16f", kFlow_interp_rgba16f, std::size(kFlow_interp_rgba16f), interpSpec, wg);
+    }
     addPipeline("flow.still", kFlow_still, std::size(kFlow_still),
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
 }
