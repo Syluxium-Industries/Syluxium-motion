@@ -28,10 +28,10 @@ frame (pacing) and presenting them are up to the program that uses it.
   occlusion handling at moving-object edges, and brightness-matched candidate comparison.
 - Command buffers are pre-recorded; one timeline semaphore orders everything.
 
-Measured on an RX 7700 XT (sustained): about 1.3 ms per real frame at 720p, 2.0 ms at 1080p and
-3.2 ms at 1440p with one generated frame; each extra generated frame adds about 0.25-0.45 ms. Performance
-mode: about 1.35 ms at 1080p. Weak spots: very fast motion and thin
-repeating patterns (fences).
+Measured on an RX 7700 XT: about 1.75 ms per real frame at 720p, 2.3 ms at 1080p and 3.2 ms at 1440p
+with one generated frame; each extra generated frame adds about 0.15 ms at 1080p. Performance mode: about
+1.65 ms at 1080p. On-screen overlays such as HUDs and menus are kept in place during fast motion. Weak
+spots: very fast motion and thin repeating patterns (fences).
 
 ## Requirements
 

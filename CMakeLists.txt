@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Syluxium Industries.
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(SyluxiumMotion VERSION 0.2.0 LANGUAGES CXX)
+project(SyluxiumMotion VERSION 0.3.0 LANGUAGES CXX)
 
 if(NOT TARGET Vulkan::Headers)
     find_package(VulkanHeaders CONFIG QUIET)
