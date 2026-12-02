@@ -15,21 +15,25 @@ layout(binding = 7) uniform texture2D still;
 layout(binding = 8) uniform texture2D stillBefore;
 layout(binding = 9) uniform texture2D prevD;
 layout(binding = 10) uniform texture2D curD;
-layout(binding = 11) uniform writeonly image2D dst;
+layout(binding = 11) uniform texture2D overlay;
+layout(binding = 12) uniform writeonly image2D dst;
 
 const int kCands = 10;
 const float kReach = 12.0;
 const float kFar = 28.0;
-const float kGood = 0.05;
-const float kBias = 0.015;
+const float kGood = 0.09;
+const float kBias = 0.05;
+const float kBiasFlat = 0.5;
+const float kBiasFar = 0.45;
 const float kOneSided = 0.06;
-const float kObject = 0.05;
-const float kUnsupported = 0.06;
+const float kObject = 0.035;
+const float kUnsupported = 0.3;
 const float kDifferent = 0.15;
-const float kRingNear = 48.0;
+const float kRingNear = 32.0;
 const float kRingFar = 112.0;
+const float kLayerVotes = 3.0;
 const float kStill = 2.5 / 255.0;
-const float kDepthSplit = 0.3;
+const float kDepthSplit = 1.0;
 const float kSplitCost = 0.04;
 
 ivec2 frameSize;
@@ -38,7 +42,14 @@ bool isStill(vec2 uv) {
     return texelFetch(sampler2D(still, smp), clamp(ivec2(uv * vec2(frameSize)), ivec2(0), frameSize - 1), 0).r > kStill;
 }
 bool onFrame(vec2 uv) { return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))); }
-bool usable(vec2 uv, vec2 motion) { return onFrame(uv) && (covering || dot(motion, motion) == 0.0 || !isStill(uv)); }
+const float kOverlay = 0.5;
+bool isOverlay(vec2 uv) {
+    const ivec2 c = ivec2(uv * vec2(frameSize));
+    for (int i = 0; i < 9; ++i)
+        if (texelFetch(sampler2D(overlay, smp), clamp(c + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), frameSize - 1), 0).r > kOverlay) return true;
+    return false;
+}
+bool usable(vec2 uv, vec2 motion) { return onFrame(uv) && (covering || dot(motion, motion) == 0.0 || (!isStill(uv) && !isOverlay(uv))); }
 
 float match(vec3 prevC, vec3 curC, float gain) {
     const vec3 d = abs(prevC * gain - curC / gain);
@@ -58,7 +69,7 @@ void main() {
     const float t = C.timestamp;
     frameSize = size;
 
-    if (isStill(uv)) {
+    if (isStill(uv) || isOverlay(uv)) {
         imageStore(dst, p, mix(textureLod(sampler2D(prevF, smp), uv, 0.0), textureLod(sampler2D(curF, smp), uv, 0.0), t));
         return;
     }
@@ -110,7 +121,7 @@ void main() {
             if (votes > backVotes) { backVotes = votes; back = i; }
             if (votes < 2 && i < 6) lonely |= 1u << i;
         }
-        layered = backVotes >= 6;
+        layered = backVotes >= int(kLayerVotes);
         if (!layered) lonely = 0u;
         vec2 vb = vec2(0.0);
         float nb = 0.0;
@@ -224,7 +235,7 @@ void main() {
             if ((lonely & 1u) != 0u) bestErr += kUnsupported;
             continue;
         }
-        err += kBias + ((lonely >> i & 1u) != 0u ? kUnsupported : 0.0);
+        err += (edge ? (i >= 6 ? kBiasFar : kBias) : kBiasFlat) + ((lonely >> i & 1u) != 0u ? kUnsupported : 0.0);
         if (err < bestErr) { bestErr = err; outc = c; }
     }
     if (covering && bestErr > kOneSided) outc = textureLod(sampler2D(prevF, smp), uv, 0.0);

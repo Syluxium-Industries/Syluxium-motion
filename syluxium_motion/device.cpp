@@ -13,6 +13,7 @@
 #include "flow_smooth_spv.hpp"
 #include "flow_refine_spv.hpp"
 #include "flow_merge_spv.hpp"
+#include "flow_overlay_spv.hpp"
 #include "flow_still_spv.hpp"
 
 
@@ -381,8 +382,10 @@ void Device::buildPipelines() {
     addPipeline("flow.refine", kFlow_refine, std::size(kFlow_refine),
                 spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.merge", kFlow_merge, std::size(kFlow_merge), spec({K::Sampler, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.overlay", kFlow_overlay, std::size(kFlow_overlay),
+                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.interp", kFlow_interp, std::size(kFlow_interp),
-                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.still", kFlow_still, std::size(kFlow_still),
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
 }

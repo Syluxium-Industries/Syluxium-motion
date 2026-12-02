@@ -274,6 +274,7 @@ void Context::buildFlowGraph() {
     std::vector<Image*> flowOut(L);
 
     std::array<Image*, 2> still{makeImage(full, kR8), makeImage(full, kR8)};
+    std::array<Image*, 2> overlay{makeImage(full, kR8), makeImage(full, kR8)};
     Image* refined = makeImage(levels[0], kRG32F);
     Image* merged = nullptr;
     const bool refine = std::getenv("SYLUXIUM_MOTION_NO_REFINE") == nullptr;
@@ -320,6 +321,8 @@ void Context::buildFlowGraph() {
             add(list, "flow.merge", Binds(*this).smp(S::Edge).tex(interpFlow).tex(external_).out(merged), levels[0], 8);
             interpFlow = merged;
         }
+        add(list, "flow.overlay",
+            Binds(*this).ubo(ubo).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur]).tex(interpFlow).tex(overlay[prev]).out(overlay[cur]), full, 8);
         main_[f].resize(G);
         for (uint32_t p = 0; p < G; ++p) {
             const float t = float(p + 1) / float(G + 1);
@@ -328,7 +331,7 @@ void Context::buildFlowGraph() {
             add(main_[f][p], "flow.interp",
                 Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur])
                     .tex(interpFlow).tex(pyr[prev][gainLevel]).tex(pyr[cur][gainLevel]).tex(still[cur]).tex(still[prev])
-                    .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).out(&outputs_[p]), full, 8);
+                    .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).tex(overlay[cur]).out(&outputs_[p]), full, 8);
         }
     }
     for (size_t l = 0; l < L; ++l) debugImages_.push_back({"flow" + std::to_string(l), flowOut[l]});

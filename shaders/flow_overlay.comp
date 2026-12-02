@@ -1,0 +1,53 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "flow_common.glsl"
+layout(binding = 1) uniform sampler smp;
+layout(binding = 2) uniform texture2D prevF;
+layout(binding = 3) uniform texture2D curF;
+layout(binding = 4) uniform texture2D flow;
+layout(binding = 5) uniform texture2D prevOverlay;
+layout(binding = 6, r8) uniform writeonly image2D dst;
+
+const float kEdge = 0.06;
+const float kMoving = 2.0;
+const float kRate = 0.15;
+
+float lumaAt(texture2D img, ivec2 q, ivec2 size) { return luma(texelFetch(sampler2D(img, smp), clamp(q, ivec2(0), size - 1), 0).rgb); }
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    const float before = texelFetch(sampler2D(prevOverlay, smp), p, 0).r;
+    const vec2 uv = (vec2(p) + 0.5) / vec2(size);
+    const vec2 v = textureLod(sampler2D(flow, smp), uv, 0.0).xy * vec2(size);
+    if (length(v) < kMoving) {
+        imageStore(dst, p, vec4(before));
+        return;
+    }
+    const vec2 gc = vec2(lumaAt(curF, p + ivec2(1, 0), size) - lumaAt(curF, p - ivec2(1, 0), size),
+                         lumaAt(curF, p + ivec2(0, 1), size) - lumaAt(curF, p - ivec2(0, 1), size));
+    const vec2 gp = vec2(lumaAt(prevF, p + ivec2(1, 0), size) - lumaAt(prevF, p - ivec2(1, 0), size),
+                         lumaAt(prevF, p + ivec2(0, 1), size) - lumaAt(prevF, p - ivec2(0, 1), size));
+    const float sc = length(gc), sp = length(gp);
+    const float strength = min(sc, sp);
+    const float lc = lumaAt(curF, p, size), lp = lumaAt(prevF, p, size);
+    if (abs(dot(gc / max(sc, 1e-6), v)) < kMoving) {
+        imageStore(dst, p, vec4(before));
+        return;
+    }
+    float s0 = 0.0, sv = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        const ivec2 q = p + ivec2(i % 3 - 1, i / 3 - 1);
+        const float c = lumaAt(curF, q, size);
+        s0 += abs(c - lumaAt(prevF, q, size));
+        sv += abs(c - luma(textureLod(sampler2D(prevF, smp), (vec2(q) + 0.5 - v) / vec2(size), 0.0).rgb));
+    }
+    const bool stationary = strength > kEdge && dot(gc, gp) > 0.9 * sc * sp && abs(lc - lp) < 0.25 * strength + 2.0 / 255.0 &&
+                            s0 < 0.7 * sv;
+    imageStore(dst, p, vec4(mix(before, stationary ? 1.0 : 0.0, kRate)));
+}
