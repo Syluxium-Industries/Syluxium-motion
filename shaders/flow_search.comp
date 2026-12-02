@@ -13,7 +13,7 @@ layout(binding = 5, rg32f) uniform writeonly image2D dst;
 const int kBlock = 4;
 const float kUnknown = 0.02;
 const int kWin = 4;
-const float kSmooth = 0.004;
+const float kSmooth = 0.001;
 const float kFarJump = 0.015;
 
 vec2 levelSize;
@@ -116,5 +116,14 @@ void main() {
             const float k = cost(centre, c) + kSmooth * length(c - pred);
             if (k < bestCost) { bestCost = k; best = c; }
         }
+    const float c0 = cost(centre, best);
+    const float cxm = cost(centre, best - vec2(0.5, 0.0)), cxp = cost(centre, best + vec2(0.5, 0.0));
+    const float cym = cost(centre, best - vec2(0.0, 0.5)), cyp = cost(centre, best + vec2(0.0, 0.5));
+    vec2 fine = vec2(0.0);
+    const float sx = max(cxm, cxp) - c0, sy = max(cym, cyp) - c0;
+    if (sx > 1e-6 && c0 <= cxm && c0 <= cxp) fine.x = clamp(0.25 * (cxm - cxp) / sx, -0.25, 0.25);
+    if (sy > 1e-6 && c0 <= cym && c0 <= cyp) fine.y = clamp(0.25 * (cym - cyp) / sy, -0.25, 0.25);
+    fine = mix(fine, vec2(0.0), lessThan(abs(fine), vec2(0.05)));
+    best += fine;
     imageStore(dst, b, vec4(best / levelSize, 0.0, 0.0));
 }

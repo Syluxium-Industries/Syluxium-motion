@@ -323,6 +323,7 @@ void Context::buildFlowGraph() {
         }
     }
     for (size_t l = 0; l < L; ++l) debugImages_.push_back({"flow" + std::to_string(l), flowOut[l]});
+    if (refine) debugImages_.push_back({"refined", refined});
     dispatchesPerFrame_ = pre_[0].size() + main_[0][0].size() * G;
 }
 
@@ -763,6 +764,35 @@ float halfToFloat(uint16_t h) {
     else v = std::ldexp(float(m | 1024), int(e) - 25);
     return s ? -v : v;
 }
+}
+
+std::vector<float> Context::debugFloats(const std::string& name, VkExtent2D* extent, uint32_t* channels) {
+    const Image* img = nullptr;
+    for (const auto& [n, im] : debugImages_)
+        if (n == name) img = im;
+    if (!img) return {};
+    uint32_t ch = 0, bytes = 0;
+    if (img->format == kRG32F) { ch = 2; bytes = 8; }
+    else if (img->format == kR32F) { ch = 1; bytes = 4; }
+    else if (img->format == kRG16F) { ch = 2; bytes = 4; }
+    else return {};
+    dev_.vk().vkQueueWaitIdle(dev_.queue());
+    const size_t px = size_t(img->extent.width) * img->extent.height;
+    Staging st(dev_, px * bytes);
+    VkCommandBuffer cb = oneShotBegin();
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {img->extent.width, img->extent.height, 1};
+    dev_.vk().vkCmdCopyImageToBuffer(cb, img->image, VK_IMAGE_LAYOUT_GENERAL, st.buf, 1, &region);
+    oneShotSubmit(cb, nullptr, nullptr);
+    std::vector<float> out(px * ch);
+    if (img->format == kRG16F)
+        for (size_t k = 0; k < out.size(); ++k) out[k] = halfToFloat(static_cast<const uint16_t*>(st.map)[k]);
+    else
+        std::memcpy(out.data(), st.map, out.size() * sizeof(float));
+    if (extent) *extent = img->extent;
+    if (channels) *channels = ch;
+    return out;
 }
 
 std::vector<uint8_t> Context::debugDownload(const Image& img) {

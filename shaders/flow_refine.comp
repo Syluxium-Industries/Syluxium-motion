@@ -10,32 +10,40 @@ layout(binding = 3) uniform texture2D blocks;
 layout(binding = 4, rg32f) uniform writeonly image2D dst;
 
 const int kWin = 2;
-const float kSwitch = 0.70;
-const float kFloor = 0.008;
-const float kMatched = 0.020;
+const float kSwitch = 0.85;
+const float kFloor = 0.003;
+const float kMatched = 0.040;
 
 vec2 levelSize;
 
+const float kSigma = 0.05;
+
 float cost(vec2 q, vec2 v) {
     vec2 a[25], b[25];
+    float w[25];
+    const vec2 ac = textureLod(sampler2D(prevL, smp), (q - 0.5 * v) / levelSize, 0.0).rg;
+    const vec2 bc = textureLod(sampler2D(curL, smp), (q + 0.5 * v) / levelSize, 0.0).rg;
     vec2 ma = vec2(0.0), mb = vec2(0.0);
+    float ws = 0.0;
     int i = 0;
     for (int y = -kWin; y <= kWin; ++y)
         for (int x = -kWin; x <= kWin; ++x, ++i) {
             const vec2 c = q + vec2(x, y);
             a[i] = textureLod(sampler2D(prevL, smp), (c - 0.5 * v) / levelSize, 0.0).rg;
             b[i] = textureLod(sampler2D(curL, smp), (c + 0.5 * v) / levelSize, 0.0).rg;
-            ma += a[i];
-            mb += b[i];
+            w[i] = exp(-(abs(a[i].x - ac.x) + abs(b[i].x - bc.x)) / kSigma);
+            ma += w[i] * a[i];
+            mb += w[i] * b[i];
+            ws += w[i];
         }
-    ma /= 25.0;
-    mb /= 25.0;
+    ma /= ws;
+    mb /= ws;
     float s = 0.0;
     for (int k = 0; k < 25; ++k) {
         const vec2 d = abs((a[k] - ma) - (b[k] - mb));
-        s += d.x + 0.5 * d.y;
+        s += w[k] * (d.x + 0.5 * d.y);
     }
-    return s / 25.0;
+    return s / ws;
 }
 
 void main() {

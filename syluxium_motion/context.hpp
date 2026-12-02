@@ -75,6 +75,7 @@ public:
     size_t dispatchCount() const { return dispatchesPerFrame_; }
 
     std::vector<uint8_t> debugDownload(const Image& img);
+    std::vector<float> debugFloats(const std::string& name, VkExtent2D* extent = nullptr, uint32_t* channels = nullptr);
 
     std::vector<std::string> debugStats();
 
