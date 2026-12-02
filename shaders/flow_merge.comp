@@ -1,0 +1,18 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler smp;
+layout(binding = 1) uniform texture2D own;
+layout(binding = 2) uniform texture2D game;
+layout(binding = 3, rg32f) uniform writeonly image2D dst;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    const vec2 g = texelFetch(sampler2D(game, smp), p, 0).xy;
+    const vec2 o = texelFetch(sampler2D(own, smp), clamp(p * textureSize(sampler2D(own, smp), 0) / size, ivec2(0), textureSize(sampler2D(own, smp), 0) - 1), 0).xy;
+    imageStore(dst, p, vec4(any(isnan(g)) ? o : g, 0.0, 0.0));
+}

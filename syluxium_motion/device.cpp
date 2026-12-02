@@ -12,6 +12,7 @@
 #include "flow_search_wide_spv.hpp"
 #include "flow_smooth_spv.hpp"
 #include "flow_refine_spv.hpp"
+#include "flow_merge_spv.hpp"
 #include "flow_still_spv.hpp"
 
 
@@ -379,6 +380,7 @@ void Device::buildPipelines() {
     addPipeline("flow.smooth", kFlow_smooth, std::size(kFlow_smooth), spec({K::Sampler, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.refine", kFlow_refine, std::size(kFlow_refine),
                 spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.merge", kFlow_merge, std::size(kFlow_merge), spec({K::Sampler, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.interp", kFlow_interp, std::size(kFlow_interp),
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.still", kFlow_still, std::size(kFlow_still),

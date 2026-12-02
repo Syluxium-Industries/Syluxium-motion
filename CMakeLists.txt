@@ -17,7 +17,7 @@ set(SM_EMBED ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake)
 set(SM_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_common.glsl)
 set(SM_EMBEDDED)
 foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;search" "prop;;prop"
-             "smooth;;smooth" "refine;;refine" "interp;;interp" "still;;still")
+             "smooth;;smooth" "refine;;refine" "merge;;merge" "interp;;interp" "still;;still")
     list(GET spec 0 name)
     list(GET spec 1 flags)
     list(GET spec 2 srcname)

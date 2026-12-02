@@ -275,6 +275,7 @@ void Context::buildFlowGraph() {
 
     std::array<Image*, 2> still{makeImage(full, kR8), makeImage(full, kR8)};
     Image* refined = makeImage(levels[0], kRG32F);
+    Image* merged = nullptr;
     const bool refine = std::getenv("SYLUXIUM_MOTION_NO_REFINE") == nullptr;
     const VkDeviceSize ubo = uboSlot(0.5f);
     const size_t gainLevel = std::min<size_t>(4, L - 1);
@@ -306,10 +307,18 @@ void Context::buildFlowGraph() {
             flowOut[l] = from;
         }
         Image* interpFlow = flowOut[0];
+        if (opts_.externalFlow && !external_) {
+            external_ = makeImage(levels[0], kRG32F);
+            merged = makeImage(levels[0], kRG32F);
+        }
         if (refine) {
             add(list, "flow.refine", Binds(*this).smp(S::Edge).tex(pyr[prev][0]).tex(pyr[cur][0]).tex(flowOut[0]).out(refined),
                 levels[0], 8);
             interpFlow = refined;
+        }
+        if (external_) {
+            add(list, "flow.merge", Binds(*this).smp(S::Edge).tex(interpFlow).tex(external_).out(merged), levels[0], 8);
+            interpFlow = merged;
         }
         main_[f].resize(G);
         for (uint32_t p = 0; p < G; ++p) {
@@ -699,7 +708,8 @@ struct Staging {
 };
 }
 
-void Context::testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std::vector<float>* depth) {
+void Context::testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std::vector<float>* depth,
+                         const std::vector<float>* flow) {
     const VkExtent2D e = opts_.extent;
     if (frameFormat_ != kRGBA8 || rgba.size() != size_t(e.width) * e.height * 4)
         throw std::runtime_error("testUpload expects tightly packed RGBA8 at the context size");
@@ -724,6 +734,17 @@ void Context::testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std
         dst = std::make_unique<Staging>(dev_, depth->size() * sizeof(float));
         std::memcpy(dst->map, depth->data(), depth->size() * sizeof(float));
         dev_.vk().vkCmdCopyBufferToImage(cb, dst->buf, depthInputs_[k % 2].image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    }
+    std::unique_ptr<Staging> fst;
+    if (external_ && flow) {
+        const VkExtent2D fe = external_->extent;
+        if (flow->size() != size_t(fe.width) * fe.height * 2) throw std::runtime_error("testUpload: flow size mismatch");
+        fst = std::make_unique<Staging>(dev_, flow->size() * sizeof(float));
+        std::memcpy(fst->map, flow->data(), flow->size() * sizeof(float));
+        VkBufferImageCopy fr{};
+        fr.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        fr.imageExtent = {fe.width, fe.height, 1};
+        dev_.vk().vkCmdCopyBufferToImage(cb, fst->buf, external_->image, VK_IMAGE_LAYOUT_GENERAL, 1, &fr);
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     sig.semaphore = timeline_;

@@ -24,6 +24,7 @@ struct ContextOptions {
     VkFormat frameFormat = VK_FORMAT_UNDEFINED;
     bool depth = false;
     bool depthReversed = false;
+    bool externalFlow = false;
 };
 
 struct Image {
@@ -68,7 +69,9 @@ public:
     VkSemaphore consumedSemaphore() const { return consumed_; }
     const Image& output(uint32_t i) const { return outputs_[i]; }
 
-    void testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std::vector<float>* depth = nullptr);
+    void testUpload(uint64_t k, const std::vector<uint8_t>& rgba, const std::vector<float>* depth = nullptr,
+                    const std::vector<float>* flow = nullptr);
+    VkExtent2D flowExtent() const { return external_ ? external_->extent : VkExtent2D{}; }
     std::vector<uint8_t> testDownload(uint64_t k, uint32_t i);
     void testConsumed(uint64_t k);
 
@@ -113,6 +116,7 @@ private:
     std::vector<std::unique_ptr<Image>> images_;
     std::array<Image, 2> inputs_{};
     std::array<Image, 2> depthInputs_{};
+    Image* external_ = nullptr;
     Image* zero_ = nullptr;
     std::vector<Image> outputs_;
 
