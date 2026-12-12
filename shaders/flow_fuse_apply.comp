@@ -1,0 +1,33 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "flow_common.glsl"
+#include "flow_fuse_common.glsl"
+layout(binding = 1) uniform sampler smp;
+layout(binding = 2) uniform texture2D warpA;
+layout(binding = 3) uniform texture2D warpB;
+layout(binding = 4) uniform texture2D flowT;
+layout(binding = 5) uniform texture2D head;
+layout(binding = 6, rgba8) uniform image2D dst;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 full = imageSize(dst);
+    if (any(greaterThanEqual(p, full))) return;
+    const ivec2 raw = textureSize(sampler2D(head, smp), 0);
+    const ivec2 hs = ivec2(raw.x / 2, raw.y);
+    const vec2 pos = (vec2(p) + 0.5) * vec2(hs) / vec2(full);
+    const vec4 o0 = tensorLinear(head, smp, pos, 0, hs, raw);
+    const vec4 o1 = tensorLinear(head, smp, pos, 1, hs, raw);
+    const float mx = max(o0.x, max(o0.y, o0.z));
+    const vec3 ex = exp(o0.xyz - mx);
+    const vec3 w = ex / (ex.x + ex.y + ex.z);
+    const vec3 a = texelFetch(sampler2D(warpA, smp), p, 0).rgb;
+    const vec3 b = texelFetch(sampler2D(warpB, smp), p, 0).rgb;
+    const vec3 e = imageLoad(dst, p).rgb;
+    const vec3 r = w.x * a + w.y * b + w.z * e + 0.1 * tanh(vec3(o0.w, o1.x, o1.y));
+    imageStore(dst, p, vec4(clamp(r, 0.0, 1.0), 1.0));
+}

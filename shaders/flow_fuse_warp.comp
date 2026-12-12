@@ -1,0 +1,24 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "flow_common.glsl"
+#include "flow_fuse_common.glsl"
+layout(binding = 1) uniform sampler smp;
+layout(binding = 2) uniform texture2D prevF;
+layout(binding = 3) uniform texture2D curF;
+layout(binding = 4) uniform texture2D flowT;
+layout(binding = 5, rgba8) uniform writeonly image2D dstA;
+layout(binding = 6, rgba8) uniform writeonly image2D dstB;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 full = imageSize(dstA);
+    if (any(greaterThanEqual(p, full))) return;
+    vec3 a, b;
+    warpPair(prevF, curF, flowT, smp, (vec2(p) + 0.5) / vec2(full), C.timestamp, a, b);
+    imageStore(dstA, p, vec4(a, 1.0));
+    imageStore(dstB, p, vec4(b, 1.0));
+}

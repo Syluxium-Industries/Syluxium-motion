@@ -3,6 +3,7 @@
 // Syluxium Motion: open source under the MIT License, see LICENSE.
 
 #include "syluxium_motion/context.hpp"
+#include "syluxium_motion/fuse_weights.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,10 @@ class Context::Binds {
 public:
     explicit Binds(Context& c) : c_(c) {}
     Binds& ubo(VkDeviceSize offset) { b.push_back({DescriptorKind::UniformBuffer, {}, {}, offset}); return *this; }
+    Binds& buf(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize range) {
+        b.push_back({DescriptorKind::UniformBuffer, {}, {}, offset, buffer, range});
+        return *this;
+    }
     Binds& smp(SamplerKind k) { b.push_back({DescriptorKind::Sampler, {}, c_.dev_.sampler(k)}); return *this; }
     Binds& tex(const Image* i) {
         b.push_back({DescriptorKind::SampledImage, i ? i->view : c_.dev_.nullDescriptor() ? VK_NULL_HANDLE : c_.zero_->view});
@@ -143,6 +148,8 @@ Context::~Context() {
     if (consumed_) vk.vkDestroySemaphore(d, consumed_, nullptr);
     if (ubo_) vk.vkDestroyBuffer(d, ubo_, nullptr);
     if (uboMem_) vk.vkFreeMemory(d, uboMem_, nullptr);
+    if (fuseBuf_) vk.vkDestroyBuffer(d, fuseBuf_, nullptr);
+    if (fuseMem_) vk.vkFreeMemory(d, fuseMem_, nullptr);
     auto destroy = [&](Image& i) {
         if (i.view) vk.vkDestroyImageView(d, i.view, nullptr);
         if (i.image) vk.vkDestroyImage(d, i.image, nullptr);
@@ -280,6 +287,51 @@ void Context::buildFlowGraph() {
     const bool refine = std::getenv("SYLUXIUM_MOTION_NO_REFINE") == nullptr;
     const VkDeviceSize ubo = uboSlot(0.5f);
     const size_t gainLevel = std::min<size_t>(4, L - 1);
+    const VkExtent2D q1{full.width / 4, full.height / 4};
+    const VkExtent2D q2{q1.width / 2, q1.height / 2};
+    const VkExtent2D q3{q2.width / 2, q2.height / 2};
+    const bool fuse = opts_.fusion && frameFormat_ == kRGBA8 && q3.width >= 2 && q3.height >= 2 && std::getenv("SYLUXIUM_MOTION_NO_FUSE") == nullptr;
+    auto tensor = [&](VkExtent2D e, uint32_t channels) { return makeImage({e.width * ((channels + 3) / 4), e.height}, kRGBA16F); };
+    struct FuseTensors { Image *wa, *wb, *x0, *x1a, *x1, *x2a, *x2, *x3a, *x3, *y2, *y1, *o; };
+    std::vector<FuseTensors> fuseT;
+    std::map<std::string, std::pair<VkDeviceSize, VkDeviceSize>> fuseW;
+    if (fuse) {
+        const auto& vk = dev_.vk();
+        const VkDevice d = dev_.handle();
+        const VkDeviceSize align = dev_.uniformAlignment();
+        VkDeviceSize total = 0;
+        for (const auto& l : fuse::kLayers) {
+            const VkDeviceSize size = ((l.nw + 3) / 4 + (l.nb + 3) / 4) * 16;
+            fuseW[l.name] = {total, size};
+            total += (size + align - 1) / align * align;
+        }
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = total;
+        bci.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        check(vk.vkCreateBuffer(d, &bci, nullptr, &fuseBuf_), "fusion weights");
+        VkMemoryRequirements mr;
+        vk.vkGetBufferMemoryRequirements(d, fuseBuf_, &mr);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = mr.size;
+        mai.memoryTypeIndex =
+            dev_.memoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(vk.vkAllocateMemory(d, &mai, nullptr, &fuseMem_), "fusion weight memory");
+        check(vk.vkBindBufferMemory(d, fuseBuf_, fuseMem_, 0), "bind fusion weights");
+        uint8_t* map = nullptr;
+        check(vk.vkMapMemory(d, fuseMem_, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&map)), "map fusion weights");
+        std::memset(map, 0, size_t(total));
+        for (const auto& l : fuse::kLayers) {
+            const VkDeviceSize at = fuseW[l.name].first;
+            std::memcpy(map + at, l.w, l.nw * sizeof(float));
+            std::memcpy(map + at + (l.nw + 3) / 4 * 16, l.b, l.nb * sizeof(float));
+        }
+        vk.vkUnmapMemory(d, fuseMem_);
+    }
+    auto weights = [&](const char* name) { return fuseW.at(name); };
+    if (fuse)
+        for (uint32_t p = 0; p < G; ++p)
+            fuseT.push_back({makeImage(full, kRGBA8), makeImage(full, kRGBA8), tensor(q1, 16), tensor(q1, 16), tensor(q1, 16), tensor(q2, 24), tensor(q2, 24), tensor(q3, 32),
+                             tensor(q3, 32), tensor(q2, 24), tensor(q1, 16), tensor(q1, 6)});
     for (uint32_t f = 0; f < kPhases; ++f) {
         const uint32_t cur = f % 2, prev = (f + 1) % 2;
         auto& list = pre_[f];
@@ -332,6 +384,29 @@ void Context::buildFlowGraph() {
                 Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur])
                     .tex(interpFlow).tex(pyr[prev][gainLevel]).tex(pyr[cur][gainLevel]).tex(still[cur]).tex(still[prev])
                     .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).tex(overlay[cur]).out(&outputs_[p]), full, 8);
+            if (!fuse) continue;
+            const FuseTensors& T = fuseT[p];
+            auto& l = main_[f][p];
+            auto wide = [](VkExtent2D e, uint32_t groups) {
+                const uint32_t block = groups <= 4 ? groups : (groups % 4 == 0 ? 4 : groups / 2);
+                const uint32_t blocks = groups / block;
+                return VkExtent2D{e.width, (e.height + 7) / 8 * 8 * blocks};
+            };
+            add(l, "flow.fuse.warp", Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur]).tex(interpFlow)
+                    .out(T.wa).out(T.wb), full, 8);
+            add(l, "flow.fuse.prep", Binds(*this).ubo(slot).smp(S::Edge).tex(T.wa).tex(T.wb).tex(&outputs_[p]).tex(interpFlow)
+                    .out(T.x0), q1, 8);
+            add(l, "flow.fuse.e1a", Binds(*this).smp(S::Edge).tex(T.x0).tex(T.x0).out(T.x1a).buf(fuseBuf_, weights("e1a").first, weights("e1a").second), wide(q1, 4), 8);
+            add(l, "flow.fuse.e1b", Binds(*this).smp(S::Edge).tex(T.x1a).tex(T.x1a).out(T.x1).buf(fuseBuf_, weights("e1b").first, weights("e1b").second), wide(q1, 4), 8);
+            add(l, "flow.fuse.e2a", Binds(*this).smp(S::Edge).tex(T.x1).tex(T.x1).out(T.x2a).buf(fuseBuf_, weights("e2a").first, weights("e2a").second), wide(q2, 6), 8);
+            add(l, "flow.fuse.e2b", Binds(*this).smp(S::Edge).tex(T.x2a).tex(T.x2a).out(T.x2).buf(fuseBuf_, weights("e2b").first, weights("e2b").second), wide(q2, 6), 8);
+            add(l, "flow.fuse.e3a", Binds(*this).smp(S::Edge).tex(T.x2).tex(T.x2).out(T.x3a).buf(fuseBuf_, weights("e3a").first, weights("e3a").second), wide(q3, 8), 8);
+            add(l, "flow.fuse.e3b", Binds(*this).smp(S::Edge).tex(T.x3a).tex(T.x3a).out(T.x3).buf(fuseBuf_, weights("e3b").first, weights("e3b").second), wide(q3, 8), 8);
+            add(l, "flow.fuse.d2", Binds(*this).smp(S::Edge).tex(T.x3).tex(T.x2).out(T.y2).buf(fuseBuf_, weights("d2").first, weights("d2").second), wide(q2, 6), 8);
+            add(l, "flow.fuse.d1", Binds(*this).smp(S::Edge).tex(T.y2).tex(T.x1).out(T.y1).buf(fuseBuf_, weights("d1").first, weights("d1").second), wide(q1, 4), 8);
+            add(l, "flow.fuse.head", Binds(*this).smp(S::Edge).tex(T.y1).tex(T.y1).out(T.o).buf(fuseBuf_, weights("head").first, weights("head").second), wide(q1, 2), 8);
+            add(l, "flow.fuse.apply", Binds(*this).ubo(slot).smp(S::Edge).tex(T.wa).tex(T.wb).tex(interpFlow)
+                    .tex(T.o).out(&outputs_[p]), full, 8);
         }
     }
     for (size_t l = 0; l < L; ++l) debugImages_.push_back({"flow" + std::to_string(l), flowOut[l]});
@@ -382,7 +457,7 @@ void Context::allocateSets() {
                 w.descriptorCount = 1;
                 w.descriptorType = vkType(b.kind);
                 if (b.kind == DescriptorKind::UniformBuffer) {
-                    buffers[i] = {ubo_, b.uboOffset, sizeof(Constants)};
+                    buffers[i] = {b.buffer ? b.buffer : ubo_, b.uboOffset, b.range ? b.range : sizeof(Constants)};
                     w.pBufferInfo = &buffers[i];
                 } else {
                     images[i] = {b.sampler, b.view, VK_IMAGE_LAYOUT_GENERAL};

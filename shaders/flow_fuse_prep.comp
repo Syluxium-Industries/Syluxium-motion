@@ -1,0 +1,42 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "flow_common.glsl"
+#include "flow_fuse_common.glsl"
+layout(binding = 1) uniform sampler smp;
+layout(binding = 2) uniform texture2D warpA;
+layout(binding = 3) uniform texture2D warpB;
+layout(binding = 4) uniform texture2D engineF;
+layout(binding = 5) uniform texture2D flowT;
+layout(binding = 6, rgba16f) uniform writeonly image2D dst;
+
+const int kScale = 4;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = ivec2(imageSize(dst).x / 4, imageSize(dst).y);
+    if (any(greaterThanEqual(q, size))) return;
+    const float t = C.timestamp;
+    vec3 sa = vec3(0.0), sb = vec3(0.0), se = vec3(0.0);
+    const vec2 full = vec2(textureSize(sampler2D(warpA, smp), 0));
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x) {
+            const vec2 uv = (vec2(q * kScale + 2 * ivec2(x, y)) + 1.0) / full;
+            sa += textureLod(sampler2D(warpA, smp), uv, 0.0).rgb;
+            sb += textureLod(sampler2D(warpB, smp), uv, 0.0).rgb;
+            se += textureLod(sampler2D(engineF, smp), uv, 0.0).rgb;
+        }
+    const float n = 4.0;
+    const vec3 ah = sa / n, bh = sb / n, eh = se / n;
+    const vec2 fl = 32.0 * textureLod(sampler2D(flowT, smp), (vec2(q) + 0.5) / vec2(size), 0.0).xy;
+    const vec3 d = abs(ah - bh);
+    const vec3 m3 = abs(eh - 0.5 * (ah + bh));
+    const float m = (m3.r + m3.g + m3.b) / 3.0;
+    imageStore(dst, ivec2(q.x, q.y), vec4(ah, bh.r));
+    imageStore(dst, ivec2(q.x + size.x, q.y), vec4(bh.gb, eh.rg));
+    imageStore(dst, ivec2(q.x + 2 * size.x, q.y), vec4(eh.b, d));
+    imageStore(dst, ivec2(q.x + 3 * size.x, q.y), vec4(fl, t, m));
+}

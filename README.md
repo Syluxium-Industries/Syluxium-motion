@@ -26,6 +26,10 @@ frame (pacing) and presenting them are up to the program that uses it.
   samples land on different surfaces shows the farther one: what's behind the object.
 - **Per generated frame:** interpolation at any time t in (0, 1], with motion corrected for t,
   occlusion handling at moving-object edges, and brightness-matched candidate comparison.
+- **Optional learned fusion** (`ContextOptions::fusion`, RGBA8 frames): a small trained network
+  (about 48,000 weights, run at quarter resolution) blends the generated frame with both moved source
+  frames and adds a small correction. On held-out recorded clips: 8.6-11% less error, for about
+  1.5-2 ms more GPU time per frame at 1080p on an RX 7700 XT.
 - Command buffers are pre-recorded; one timeline semaphore orders everything.
 
 Measured on an RX 7700 XT: about 1.75 ms per real frame at 720p, 2.3 ms at 1080p and 3.2 ms at 1440p
@@ -85,12 +89,14 @@ Context ctx(dev, {.extent = {1920, 1080}, .generated = 1});   // 1 generated fra
     `exportTimeline` and `exportConsumed`, so another VkDevice in the same process (for example an
     application's) can write the inputs and read the outputs without copies.
   - `frameFormat`
+  - `fusion`: learned fusion (see above), RGBA8 frames only, off by default.
   - `depth`, `depthReversed`: depth for frame k goes into `depthInput(k % 2)` (R32F, the depth
     buffer's 0..1 values; reversed = 1 is near) before `inputReady(k)`; `exportDepthInput(i)` shares it.
 - `testUpload`, `testDownload` and `testConsumed` do the same steps through host memory (RGBA8), for
   tests and simple integrations.
 - Debug environment variables: `SYLUXIUM_MOTION_GPU_PROFILE=1` (per-pass GPU times),
   `SYLUXIUM_MOTION_NO_REFINE=1` (skip the per-pixel motion pass, for comparisons),
+  `SYLUXIUM_MOTION_NO_FUSE=1` (skip learned fusion),
   `SYLUXIUM_MOTION_SKIP`, `SYLUXIUM_MOTION_FLOW_DUMP=dir`.
 
 ## License

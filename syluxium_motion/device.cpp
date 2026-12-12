@@ -15,6 +15,18 @@
 #include "flow_merge_spv.hpp"
 #include "flow_overlay_spv.hpp"
 #include "flow_still_spv.hpp"
+#include "flow_fuse_prep_spv.hpp"
+#include "flow_fuse_apply_spv.hpp"
+#include "flow_fuse_warp_spv.hpp"
+#include "flow_fuse_e1a_spv.hpp"
+#include "flow_fuse_e1b_spv.hpp"
+#include "flow_fuse_e2a_spv.hpp"
+#include "flow_fuse_e2b_spv.hpp"
+#include "flow_fuse_e3a_spv.hpp"
+#include "flow_fuse_e3b_spv.hpp"
+#include "flow_fuse_d2_spv.hpp"
+#include "flow_fuse_d1_spv.hpp"
+#include "flow_fuse_head_spv.hpp"
 
 
 #include <cstdio>
@@ -386,6 +398,22 @@ void Device::buildPipelines() {
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.interp", kFlow_interp, std::size(kFlow_interp),
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.fuse.prep", kFlow_fuse_prep, std::size(kFlow_fuse_prep),
+                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.fuse.apply", kFlow_fuse_apply, std::size(kFlow_fuse_apply),
+                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.fuse.warp", kFlow_fuse_warp, std::size(kFlow_fuse_warp),
+                spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage, K::StorageImage}), wg);
+    const auto conv = spec({K::Sampler, K::SampledImage, K::SampledImage, K::StorageImage, K::UniformBuffer});
+    addPipeline("flow.fuse.e1a", kFlow_fuse_e1a, std::size(kFlow_fuse_e1a), conv, wg);
+    addPipeline("flow.fuse.e1b", kFlow_fuse_e1b, std::size(kFlow_fuse_e1b), conv, wg);
+    addPipeline("flow.fuse.e2a", kFlow_fuse_e2a, std::size(kFlow_fuse_e2a), conv, wg);
+    addPipeline("flow.fuse.e2b", kFlow_fuse_e2b, std::size(kFlow_fuse_e2b), conv, wg);
+    addPipeline("flow.fuse.e3a", kFlow_fuse_e3a, std::size(kFlow_fuse_e3a), conv, wg);
+    addPipeline("flow.fuse.e3b", kFlow_fuse_e3b, std::size(kFlow_fuse_e3b), conv, wg);
+    addPipeline("flow.fuse.d2", kFlow_fuse_d2, std::size(kFlow_fuse_d2), conv, wg);
+    addPipeline("flow.fuse.d1", kFlow_fuse_d1, std::size(kFlow_fuse_d1), conv, wg);
+    addPipeline("flow.fuse.head", kFlow_fuse_head, std::size(kFlow_fuse_head), conv, wg);
     addPipeline("flow.still", kFlow_still, std::size(kFlow_still),
                 spec({K::UniformBuffer, K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
 }

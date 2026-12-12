@@ -25,6 +25,7 @@ struct ContextOptions {
     bool depth = false;
     bool depthReversed = false;
     bool externalFlow = false;
+    bool fusion = false;
 };
 
 struct Image {
@@ -88,6 +89,8 @@ private:
         VkImageView view = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE;
         VkDeviceSize uboOffset = 0;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceSize range = 0;
     };
     struct Dispatch {
         const Pipeline* pipeline;
@@ -121,6 +124,8 @@ private:
     std::vector<Image> outputs_;
 
     VkBuffer ubo_ = VK_NULL_HANDLE;
+    VkBuffer fuseBuf_ = VK_NULL_HANDLE;
+    VkDeviceMemory fuseMem_ = VK_NULL_HANDLE;
     VkDeviceMemory uboMem_ = VK_NULL_HANDLE;
     uint8_t* uboMap_ = nullptr;
     std::vector<std::pair<float, VkDeviceSize>> uboSlots_;

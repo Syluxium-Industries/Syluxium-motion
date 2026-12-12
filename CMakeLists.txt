@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Syluxium Industries.
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(SyluxiumMotion VERSION 0.3.0 LANGUAGES CXX)
+project(SyluxiumMotion VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT TARGET Vulkan::Headers)
     find_package(VulkanHeaders CONFIG QUIET)
@@ -16,10 +16,22 @@ file(MAKE_DIRECTORY ${SM_SPV})
 set(SM_EMBED ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake)
 set(SM_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_common.glsl)
 set(SM_EMBEDDED)
+set(SM_FUSE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_fuse_common.glsl)
 foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;search" "prop;;prop"
-             "smooth;;smooth" "refine;;refine" "merge;;merge" "overlay;;overlay" "interp;;interp" "still;;still")
+             "smooth;;smooth" "refine;;refine" "merge;;merge" "overlay;;overlay" "interp;;interp" "still;;still"
+             "fuse_prep;;fuse_prep" "fuse_apply;;fuse_apply" "fuse_warp;;fuse_warp"
+             "fuse_e1a;-DLAYER_e1a|-DCA=16|-DCB=0|-DCO=16|-DACT;fuse_conv"
+             "fuse_e1b;-DLAYER_e1b|-DCA=16|-DCB=0|-DCO=16|-DACT;fuse_conv"
+             "fuse_e2a;-DLAYER_e2a|-DCA=16|-DCB=0|-DCO=24|-DACT|-DPOOL_A;fuse_conv"
+             "fuse_e2b;-DLAYER_e2b|-DCA=24|-DCB=0|-DCO=24|-DACT;fuse_conv"
+             "fuse_e3a;-DLAYER_e3a|-DCA=24|-DCB=0|-DCO=32|-DACT|-DPOOL_A;fuse_conv"
+             "fuse_e3b;-DLAYER_e3b|-DCA=32|-DCB=0|-DCO=32|-DACT;fuse_conv"
+             "fuse_d2;-DLAYER_d2|-DCA=32|-DCB=24|-DCO=24|-DACT|-DUP_A;fuse_conv"
+             "fuse_d1;-DLAYER_d1|-DCA=24|-DCB=16|-DCO=16|-DACT|-DUP_A;fuse_conv"
+             "fuse_head;-DLAYER_head|-DCA=16|-DCB=0|-DCO=6;fuse_conv")
     list(GET spec 0 name)
     list(GET spec 1 flags)
+    string(REPLACE "|" ";" flags "${flags}")
     list(GET spec 2 srcname)
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_${srcname}.comp)
     add_custom_command(
@@ -27,7 +39,7 @@ foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;sear
         COMMAND ${SYLUXIUM_MOTION_GLSLC} --target-env=vulkan1.2 -O ${flags} ${src} -o ${SM_SPV}/flow_${name}.spv
         COMMAND ${CMAKE_COMMAND} -DIN=${SM_SPV}/flow_${name}.spv -DOUT=${SM_SPV}/flow_${name}_spv.hpp
                 -DNAME=kFlow_${name} -P ${SM_EMBED}
-        DEPENDS ${src} ${SM_COMMON} ${SM_EMBED}
+        DEPENDS ${src} ${SM_COMMON} ${SM_FUSE} ${SM_EMBED}
         COMMENT "Syluxium Motion: compiling flow_${name}")
     list(APPEND SM_EMBEDDED ${SM_SPV}/flow_${name}_spv.hpp)
 endforeach()
