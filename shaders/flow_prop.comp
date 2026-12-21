@@ -76,6 +76,9 @@ void main() {
     vec2 best = own;
     float bestCost = cost(centre, own) + disagreement(own, n);
     for (int i = 0; i < 12; ++i) {
+        bool seen = n[i] == own;
+        for (int j = 0; j < i && !seen; ++j) seen = n[j] == n[i];
+        if (seen) continue;
         const float k = cost(centre, n[i]) + disagreement(n[i], n);
         if (k < bestCost) { bestCost = k; best = n[i]; }
     }

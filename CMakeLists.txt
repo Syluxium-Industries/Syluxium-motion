@@ -17,18 +17,18 @@ set(SM_EMBED ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake)
 set(SM_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_common.glsl)
 set(SM_EMBEDDED)
 set(SM_FUSE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/flow_fuse_common.glsl)
-foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;search" "prop;;prop"
-             "smooth;;smooth" "refine;;refine" "merge;;merge" "overlay;;overlay" "interp;;interp" "still;;still"
+foreach(spec "luma;;luma" "down;;down" "search;;search" "search_wide;-DWIDE;search" "search_par;-DPAR;search" "search_wide_par;-DWIDE|-DPAR;search" "prop;;prop"
+             "smooth;;smooth" "refine;;refine" "merge;;merge" "overlay;;overlay" "interp;;interp" "still;;still" "mask;;mask"
              "fuse_prep;;fuse_prep" "fuse_apply;;fuse_apply" "fuse_warp;;fuse_warp"
-             "fuse_e1a;-DLAYER_e1a|-DCA=16|-DCB=0|-DCO=16|-DACT;fuse_conv"
-             "fuse_e1b;-DLAYER_e1b|-DCA=16|-DCB=0|-DCO=16|-DACT;fuse_conv"
-             "fuse_e2a;-DLAYER_e2a|-DCA=16|-DCB=0|-DCO=24|-DACT|-DPOOL_A;fuse_conv"
-             "fuse_e2b;-DLAYER_e2b|-DCA=24|-DCB=0|-DCO=24|-DACT;fuse_conv"
-             "fuse_e3a;-DLAYER_e3a|-DCA=24|-DCB=0|-DCO=32|-DACT|-DPOOL_A;fuse_conv"
-             "fuse_e3b;-DLAYER_e3b|-DCA=32|-DCB=0|-DCO=32|-DACT;fuse_conv"
-             "fuse_d2;-DLAYER_d2|-DCA=32|-DCB=24|-DCO=24|-DACT|-DUP_A;fuse_conv"
-             "fuse_d1;-DLAYER_d1|-DCA=24|-DCB=16|-DCO=16|-DACT|-DUP_A;fuse_conv"
-             "fuse_head;-DLAYER_head|-DCA=16|-DCB=0|-DCO=6;fuse_conv")
+             "fuse_e1a;-DLAYER_e1a|-DCA=16|-DCB=0|-DCO=16|-DACT|-DTILE16;fuse_conv"
+             "fuse_e1b;-DLAYER_e1b|-DCA=16|-DCB=0|-DCO=16|-DACT|-DTILE16;fuse_conv"
+             "fuse_e2a;-DLAYER_e2a|-DCA=16|-DCB=0|-DCO=24|-DACT|-DPOOL_A|-DTILE16;fuse_conv"
+             "fuse_e2b;-DLAYER_e2b|-DCA=24|-DCB=0|-DCO=24|-DACT|-DTILE16;fuse_conv"
+             "fuse_e3a;-DLAYER_e3a|-DCA=24|-DCB=0|-DCO=32|-DACT|-DPOOL_A|-DTILE16;fuse_conv"
+             "fuse_e3b;-DLAYER_e3b|-DCA=32|-DCB=0|-DCO=32|-DACT|-DTILE16;fuse_conv"
+             "fuse_d2;-DLAYER_d2|-DCA=32|-DCB=24|-DCO=24|-DACT|-DUP_A|-DTILE16;fuse_conv"
+             "fuse_d1;-DLAYER_d1|-DCA=24|-DCB=16|-DCO=16|-DACT|-DUP_A|-DTILE16;fuse_conv"
+             "fuse_head;-DLAYER_head|-DCA=16|-DCB=0|-DCO=6|-DTILE16;fuse_conv")
     list(GET spec 0 name)
     list(GET spec 1 flags)
     string(REPLACE "|" ";" flags "${flags}")

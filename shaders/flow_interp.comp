@@ -15,7 +15,7 @@ layout(binding = 7) uniform texture2D still;
 layout(binding = 8) uniform texture2D stillBefore;
 layout(binding = 9) uniform texture2D prevD;
 layout(binding = 10) uniform texture2D curD;
-layout(binding = 11) uniform texture2D overlay;
+layout(binding = 11) uniform texture2D mask;
 layout(binding = 12) uniform writeonly image2D dst;
 
 const int kCands = 10;
@@ -38,18 +38,11 @@ const float kSplitCost = 0.04;
 
 ivec2 frameSize;
 bool covering;
-bool isStill(vec2 uv) {
-    return texelFetch(sampler2D(still, smp), clamp(ivec2(uv * vec2(frameSize)), ivec2(0), frameSize - 1), 0).r > kStill;
+bool blocked(vec2 uv) {
+    return texelFetch(sampler2D(mask, smp), clamp(ivec2(uv * vec2(frameSize)), ivec2(0), frameSize - 1), 0).r > 0.5;
 }
 bool onFrame(vec2 uv) { return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))); }
-const float kOverlay = 0.5;
-bool isOverlay(vec2 uv) {
-    const ivec2 c = ivec2(uv * vec2(frameSize));
-    for (int i = 0; i < 9; ++i)
-        if (texelFetch(sampler2D(overlay, smp), clamp(c + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), frameSize - 1), 0).r > kOverlay) return true;
-    return false;
-}
-bool usable(vec2 uv, vec2 motion) { return onFrame(uv) && (covering || dot(motion, motion) == 0.0 || (!isStill(uv) && !isOverlay(uv))); }
+bool usable(vec2 uv, vec2 motion) { return onFrame(uv) && (covering || dot(motion, motion) == 0.0 || !blocked(uv)); }
 
 float match(vec3 prevC, vec3 curC, float gain) {
     const vec3 d = abs(prevC * gain - curC / gain);
@@ -69,7 +62,7 @@ void main() {
     const float t = C.timestamp;
     frameSize = size;
 
-    if (isStill(uv) || isOverlay(uv)) {
+    if (blocked(uv)) {
         imageStore(dst, p, mix(textureLod(sampler2D(prevF, smp), uv, 0.0), textureLod(sampler2D(curF, smp), uv, 0.0), t));
         return;
     }

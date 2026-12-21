@@ -19,6 +19,9 @@
 #include "flow_fuse_apply_spv.hpp"
 #include "flow_fuse_warp_spv.hpp"
 #include "flow_fuse_e1a_spv.hpp"
+#include "flow_search_par_spv.hpp"
+#include "flow_mask_spv.hpp"
+#include "flow_search_wide_par_spv.hpp"
 #include "flow_fuse_e1b_spv.hpp"
 #include "flow_fuse_e2a_spv.hpp"
 #include "flow_fuse_e2b_spv.hpp"
@@ -388,6 +391,11 @@ void Device::buildPipelines() {
                 spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.search.wide", kFlow_search_wide, std::size(kFlow_search_wide),
                 spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
+    addPipeline("flow.search.par", kFlow_search_par, std::size(kFlow_search_par),
+                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), {64, 1, 1});
+    addPipeline("flow.search.wide.par", kFlow_search_wide_par, std::size(kFlow_search_wide_par),
+                spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), {64, 1, 1});
+    addPipeline("flow.mask", kFlow_mask, std::size(kFlow_mask), spec({K::Sampler, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.prop", kFlow_prop, std::size(kFlow_prop),
                 spec({K::Sampler, K::SampledImage, K::SampledImage, K::SampledImage, K::StorageImage}), wg);
     addPipeline("flow.smooth", kFlow_smooth, std::size(kFlow_smooth), spec({K::Sampler, K::SampledImage, K::StorageImage}), wg);

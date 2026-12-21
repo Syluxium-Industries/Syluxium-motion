@@ -4,7 +4,11 @@
 // Syluxium Motion: open source under the MIT License, see LICENSE.
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_control_flow_attributes : require
+#ifdef TILE16
+layout(local_size_x = 16, local_size_y = 16) in;
+#else
 layout(local_size_x = 8, local_size_y = 8) in;
+#endif
 #include "flow_fuse_common.glsl"
 layout(binding = 0) uniform sampler smp;
 layout(binding = 1) uniform texture2D srcA;
@@ -23,8 +27,6 @@ const int GO = (CO + 3) / 4;
 const int OB = GO <= 4 ? GO : (GO % 4 == 0 ? 4 : GO / 2);
 const int NB = (GO + OB - 1) / OB;
 
-shared vec4 tile[GI][10][10];
-
 vec4 loadA(ivec2 p, int g, ivec2 size, ivec2 sizeA, ivec2 rawA) {
     if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size))) return vec4(0.0);
 #if defined(POOL_A)
@@ -35,6 +37,70 @@ vec4 loadA(ivec2 p, int g, ivec2 size, ivec2 sizeA, ivec2 rawA) {
     return tensorAt(srcA, smp, p, g, sizeA);
 #endif
 }
+
+#ifdef TILE16
+#ifndef CHUNK
+#define CHUNK 2
+#endif
+const int T = 16;
+const int TT = T + 2;
+shared vec4 tile[CHUNK][TT][TT];
+
+void main() {
+    const ivec2 size = ivec2(imageSize(dst).x / GO, imageSize(dst).y);
+    const int tilesY = (size.y + T - 1) / T;
+    const int ob = int(gl_WorkGroupID.y) / tilesY;
+    const int og0 = ob * OB;
+    const ivec2 wg = ivec2(gl_WorkGroupID.x, int(gl_WorkGroupID.y) - ob * tilesY);
+    const ivec2 origin = wg * T - 1;
+    const ivec2 rawA = textureSize(sampler2D(srcA, smp), 0);
+    const ivec2 sizeA = ivec2(rawA.x / GA, rawA.y);
+    const ivec2 rawB = textureSize(sampler2D(srcB, smp), 0);
+    const ivec2 sizeB = ivec2(rawB.x / max(GB, 1), rawB.y);
+    const ivec2 l = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 p = wg * T + l;
+    const bool inside = all(lessThan(p, size));
+    vec4 acc[OB];
+    [[unroll]] for (int o = 0; o < OB; ++o) acc[o] = L.b[og0 + o];
+    for (int g0 = 0; g0 < GI; g0 += CHUNK) {
+        barrier();
+        for (int i = int(gl_LocalInvocationIndex); i < TT * TT * CHUNK; i += T * T) {
+            const int gc = i / (TT * TT);
+            const int r = i - gc * TT * TT;
+            const int g = g0 + gc;
+            const ivec2 at = origin + ivec2(r % TT, r / TT);
+            tile[gc][r / TT][r % TT] = g >= GI ? vec4(0.0) : g < GA ? loadA(at, g, size, sizeA, rawA) : tensorAt(srcB, smp, at, g - GA, sizeB);
+        }
+        barrier();
+        if (!inside) continue;
+        for (int ky = 0; ky < 3; ++ky)
+            for (int kx = 0; kx < 3; ++kx)
+                [[unroll]] for (int gc = 0; gc < CHUNK; ++gc) {
+                    const int g = g0 + gc;
+                    if (g >= GI) break;
+                    const vec4 v = tile[gc][l.y + ky][l.x + kx];
+                    [[unroll]] for (int c = 0; c < 4; ++c) {
+                        const int base = ((g * 4 + c) * 9 + ky * 3 + kx) * GO + og0;
+                        [[unroll]] for (int o = 0; o < OB; ++o) acc[o] += L.w[base + o] * v[c];
+                    }
+                }
+    }
+    if (!inside) return;
+    [[unroll]] for (int o = 0; o < OB; ++o) {
+        const int og = og0 + o;
+#if defined(ACT)
+        vec4 r = max(acc[o], 0.1 * acc[o]);
+#else
+        vec4 r = acc[o];
+#endif
+        if (og * 4 + 1 >= CO) r.y = 0.0;
+        if (og * 4 + 2 >= CO) r.z = 0.0;
+        if (og * 4 + 3 >= CO) r.w = 0.0;
+        imageStore(dst, ivec2(p.x + og * size.x, p.y), r);
+    }
+}
+#else
+shared vec4 tile[GI][10][10];
 
 void main() {
     const ivec2 size = ivec2(imageSize(dst).x / GO, imageSize(dst).y);
@@ -81,3 +147,4 @@ void main() {
         imageStore(dst, ivec2(p.x + og * size.x, p.y), r);
     }
 }
+#endif

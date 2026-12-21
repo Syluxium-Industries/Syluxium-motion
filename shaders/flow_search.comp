@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Syluxium Industries.
 // SPDX-License-Identifier: MIT
 // Syluxium Motion: open source under the MIT License, see LICENSE.
+#ifdef PAR
+layout(local_size_x = 64) in;
+#else
 layout(local_size_x = 8, local_size_y = 8) in;
+#endif
 layout(binding = 0) uniform sampler smp;
 layout(binding = 1) uniform texture2D prevL;
 layout(binding = 2) uniform texture2D curL;
@@ -54,6 +58,7 @@ float cost(vec2 centre, vec2 v) {
     return mix(zsad, 0.1 * (1.0 - ncc), textured);
 }
 
+#ifndef PAR
 void main() {
     const ivec2 b = ivec2(gl_GlobalInvocationID.xy);
     const ivec2 grid = imageSize(dst);
@@ -127,3 +132,135 @@ void main() {
     best += fine;
     imageStore(dst, b, vec4(best / levelSize, 0.0, 0.0));
 }
+#endif
+
+#ifdef PAR
+shared float sCost[64];
+shared int sIdx[64];
+shared vec2 sVec[8];
+shared vec2 sBest;
+shared float sBestCost;
+shared float sFine[5];
+
+void reduceBest(float k, int idx) {
+    const uint lid = gl_LocalInvocationIndex;
+    sCost[lid] = k;
+    sIdx[lid] = idx;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1) {
+        if (lid < s) {
+            const float ko = sCost[lid + s];
+            const int io = sIdx[lid + s];
+            if (ko < sCost[lid] || (ko == sCost[lid] && io < sIdx[lid])) { sCost[lid] = ko; sIdx[lid] = io; }
+        }
+        barrier();
+    }
+}
+
+void main() {
+    const ivec2 b = ivec2(gl_WorkGroupID.xy);
+    const ivec2 grid = imageSize(dst);
+    const uint lid = gl_LocalInvocationIndex;
+    levelSize = vec2(textureSize(sampler2D(curL, smp), 0));
+    const vec2 centre = (vec2(b) + 0.5) * float(kBlock);
+    const ivec2 cgrid = textureSize(sampler2D(coarse, smp), 0);
+    const bool coarsest = cgrid.x <= 1;
+    vec2 pred = vec2(0.0);
+    const ivec2 cb = clamp(b / 2, ivec2(0), cgrid - 1);
+    if (!coarsest) pred = texelFetch(sampler2D(coarse, smp), cb, 0).xy * levelSize;
+
+    const ivec2 hgrid = textureSize(sampler2D(history, smp), 0);
+    if (lid < 8u) {
+        vec2 c = vec2(0.0);
+        bool use = lid == 0u;
+        if (lid >= 1u && lid <= 5u && !coarsest) {
+            const ivec2 offs[5] = ivec2[](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+            c = texelFetch(sampler2D(coarse, smp), clamp(cb + offs[lid - 1u], ivec2(0), cgrid - 1), 0).xy * levelSize;
+            use = true;
+        }
+        if (lid >= 6u && hgrid.x > 1) {
+            const vec2 huv = centre / levelSize;
+            const ivec2 hb = clamp(ivec2(huv * vec2(hgrid)), ivec2(0), hgrid - 1);
+            const vec2 h0 = texelFetch(sampler2D(history, smp), hb, 0).xy;
+            if (lid == 6u) c = h0 * levelSize;
+            else c = texelFetch(sampler2D(history, smp), clamp(ivec2((huv - h0) * vec2(hgrid)), ivec2(0), hgrid - 1), 0).xy * levelSize;
+            use = true;
+        }
+        sVec[lid] = c;
+        sCost[lid] = use && !any(isnan(c)) ? cost(centre, c) + kSmooth * length(c - pred) : 1e30;
+        sIdx[lid] = use ? 1 : 0;
+    }
+    barrier();
+    if (lid == 0u) {
+        vec2 best = vec2(0.0);
+        float bestCost = sCost[0];
+        for (int i = 1; i <= 5; ++i)
+            if (sIdx[i] == 1 && sCost[i] < bestCost) { bestCost = sCost[i]; best = sVec[i]; }
+        for (int i = 6; i < 8; ++i) {
+            if (sIdx[i] == 0) continue;
+            const vec2 h = sVec[i];
+            if (any(isnan(h)) || dot(h - best, h - best) < 1.0) continue;
+            if (sCost[i] < bestCost) { bestCost = sCost[i]; best = h; }
+        }
+        sBest = best;
+        sBestCost = bestCost;
+    }
+    barrier();
+
+#ifdef WIDE
+    const int radius = coarsest ? 4 : 8;
+#else
+    const int radius = coarsest ? 4 : 1;
+#endif
+    const int side = 2 * radius + 1;
+    vec2 start = sBest;
+    float myCost = 1e30;
+    int myIdx = 1 << 30;
+    for (int i = int(lid); i < side * side; i += 64) {
+        const int x = i % side - radius, y = i / side - radius;
+        if (x == 0 && y == 0) continue;
+        const vec2 c = start + vec2(x, y);
+        const float k = cost(centre, c) + kSmooth * length(c - pred) + (max(abs(x), abs(y)) > 3 ? kFarJump : 0.0);
+        if (k < myCost) { myCost = k; myIdx = i; }
+    }
+    reduceBest(myCost, myIdx);
+    if (lid == 0u && sCost[0] < sBestCost) {
+        const int i = sIdx[0];
+        sBest = start + vec2(i % side - radius, i / side - radius);
+        sBestCost = sCost[0];
+    }
+    barrier();
+
+    start = sBest;
+    myCost = 1e30;
+    myIdx = 1 << 30;
+    if (lid < 9u && lid != 4u) {
+        const int x = int(lid) % 3 - 1, y = int(lid) / 3 - 1;
+        const vec2 c = start + 0.5 * vec2(x, y);
+        myCost = cost(centre, c) + kSmooth * length(c - pred);
+        myIdx = int(lid);
+    }
+    reduceBest(myCost, myIdx);
+    if (lid == 0u && sCost[0] < sBestCost) {
+        const int i = sIdx[0];
+        sBest = start + 0.5 * vec2(i % 3 - 1, i / 3 - 1);
+    }
+    barrier();
+
+    const vec2 best0 = sBest;
+    if (lid < 5u) {
+        const vec2 offs[5] = vec2[](vec2(0.0), vec2(-0.5, 0.0), vec2(0.5, 0.0), vec2(0.0, -0.5), vec2(0.0, 0.5));
+        sFine[lid] = cost(centre, best0 + offs[lid]);
+    }
+    barrier();
+    if (lid == 0u) {
+        const float c0 = sFine[0], cxm = sFine[1], cxp = sFine[2], cym = sFine[3], cyp = sFine[4];
+        vec2 fine = vec2(0.0);
+        const float sx = max(cxm, cxp) - c0, sy = max(cym, cyp) - c0;
+        if (sx > 1e-6 && c0 <= cxm && c0 <= cxp) fine.x = clamp(0.25 * (cxm - cxp) / sx, -0.25, 0.25);
+        if (sy > 1e-6 && c0 <= cym && c0 <= cyp) fine.y = clamp(0.25 * (cym - cyp) / sy, -0.25, 0.25);
+        fine = mix(fine, vec2(0.0), lessThan(abs(fine), vec2(0.05)));
+        imageStore(dst, b, vec4((best0 + fine) / levelSize, 0.0, 0.0));
+    }
+}
+#endif

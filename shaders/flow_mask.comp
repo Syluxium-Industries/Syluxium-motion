@@ -1,0 +1,22 @@
+#version 450
+// Copyright (c) 2026 Syluxium Industries.
+// SPDX-License-Identifier: MIT
+// Syluxium Motion: open source under the MIT License, see LICENSE.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler smp;
+layout(binding = 1) uniform texture2D still;
+layout(binding = 2) uniform texture2D overlay;
+layout(binding = 3, r8) uniform writeonly image2D dst;
+
+const float kStill = 2.5 / 255.0;
+const float kOverlay = 0.5;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    bool blocked = texelFetch(sampler2D(still, smp), p, 0).r > kStill;
+    for (int i = 0; i < 9 && !blocked; ++i)
+        blocked = texelFetch(sampler2D(overlay, smp), clamp(p + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), size - 1), 0).r > kOverlay;
+    imageStore(dst, p, vec4(blocked ? 1.0 : 0.0));
+}

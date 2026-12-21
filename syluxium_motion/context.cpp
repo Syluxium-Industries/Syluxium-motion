@@ -282,6 +282,7 @@ void Context::buildFlowGraph() {
 
     std::array<Image*, 2> still{makeImage(full, kR8), makeImage(full, kR8)};
     std::array<Image*, 2> overlay{makeImage(full, kR8), makeImage(full, kR8)};
+    std::array<Image*, 2> blockMask{makeImage(full, kR8), makeImage(full, kR8)};
     Image* refined = makeImage(levels[0], kRG32F);
     Image* merged = nullptr;
     const bool refine = std::getenv("SYLUXIUM_MOTION_NO_REFINE") == nullptr;
@@ -345,8 +346,14 @@ void Context::buildFlowGraph() {
             const int passes = l == 0 ? 2 : l == 1 ? 2 : l == 2 ? 1 : 0;
             Image* from = raw[l];
             Image* to = tmp[l];
-            add(list, L >= 3 && l == L - 2 ? "flow.search.wide" : "flow.search", Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(coarse).tex(smooth[0]).out(from),
-                grid(levels[l]), 8);
+            const VkExtent2D blocks = grid(levels[l]);
+            const char* parMax = std::getenv("SYLUXIUM_MOTION_PAR_MAX");
+            const bool wide = L >= 3 && l == L - 2,
+                       par = (wide || l == L - 1 || blocks.width * blocks.height <= uint32_t(parMax ? std::atoi(parMax) : 3000)) &&
+                             std::getenv("SYLUXIUM_MOTION_SERIAL_SEARCH") == nullptr;
+            add(list, std::string(wide ? "flow.search.wide" : "flow.search") + (par ? ".par" : ""),
+                Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(coarse).tex(smooth[0]).out(from),
+                grid(levels[l]), par ? 1 : 8);
             for (int i = 0; i < passes; ++i) {
                 add(list, "flow.prop", Binds(*this).smp(S::Edge).tex(pyr[prev][l]).tex(pyr[cur][l]).tex(from).out(to),
                     grid(levels[l]), 8);
@@ -375,6 +382,7 @@ void Context::buildFlowGraph() {
         }
         add(list, "flow.overlay",
             Binds(*this).ubo(ubo).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur]).tex(interpFlow).tex(overlay[prev]).out(overlay[cur]), full, 8);
+        add(list, "flow.mask", Binds(*this).smp(S::Edge).tex(still[cur]).tex(overlay[cur]).out(blockMask[cur]), full, 8);
         main_[f].resize(G);
         for (uint32_t p = 0; p < G; ++p) {
             const float t = float(p + 1) / float(G + 1);
@@ -383,28 +391,28 @@ void Context::buildFlowGraph() {
             add(main_[f][p], "flow.interp",
                 Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur])
                     .tex(interpFlow).tex(pyr[prev][gainLevel]).tex(pyr[cur][gainLevel]).tex(still[cur]).tex(still[prev])
-                    .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).tex(overlay[cur]).out(&outputs_[p]), full, 8);
+                    .tex(&depthInputs_[prev]).tex(&depthInputs_[cur]).tex(blockMask[cur]).out(&outputs_[p]), full, 8);
             if (!fuse) continue;
             const FuseTensors& T = fuseT[p];
             auto& l = main_[f][p];
             auto wide = [](VkExtent2D e, uint32_t groups) {
                 const uint32_t block = groups <= 4 ? groups : (groups % 4 == 0 ? 4 : groups / 2);
                 const uint32_t blocks = groups / block;
-                return VkExtent2D{e.width, (e.height + 7) / 8 * 8 * blocks};
+                return VkExtent2D{e.width, (e.height + 15) / 16 * 16 * blocks};
             };
             add(l, "flow.fuse.warp", Binds(*this).ubo(slot).smp(S::Edge).tex(&inputs_[prev]).tex(&inputs_[cur]).tex(interpFlow)
                     .out(T.wa).out(T.wb), full, 8);
             add(l, "flow.fuse.prep", Binds(*this).ubo(slot).smp(S::Edge).tex(T.wa).tex(T.wb).tex(&outputs_[p]).tex(interpFlow)
                     .out(T.x0), q1, 8);
-            add(l, "flow.fuse.e1a", Binds(*this).smp(S::Edge).tex(T.x0).tex(T.x0).out(T.x1a).buf(fuseBuf_, weights("e1a").first, weights("e1a").second), wide(q1, 4), 8);
-            add(l, "flow.fuse.e1b", Binds(*this).smp(S::Edge).tex(T.x1a).tex(T.x1a).out(T.x1).buf(fuseBuf_, weights("e1b").first, weights("e1b").second), wide(q1, 4), 8);
-            add(l, "flow.fuse.e2a", Binds(*this).smp(S::Edge).tex(T.x1).tex(T.x1).out(T.x2a).buf(fuseBuf_, weights("e2a").first, weights("e2a").second), wide(q2, 6), 8);
-            add(l, "flow.fuse.e2b", Binds(*this).smp(S::Edge).tex(T.x2a).tex(T.x2a).out(T.x2).buf(fuseBuf_, weights("e2b").first, weights("e2b").second), wide(q2, 6), 8);
-            add(l, "flow.fuse.e3a", Binds(*this).smp(S::Edge).tex(T.x2).tex(T.x2).out(T.x3a).buf(fuseBuf_, weights("e3a").first, weights("e3a").second), wide(q3, 8), 8);
-            add(l, "flow.fuse.e3b", Binds(*this).smp(S::Edge).tex(T.x3a).tex(T.x3a).out(T.x3).buf(fuseBuf_, weights("e3b").first, weights("e3b").second), wide(q3, 8), 8);
-            add(l, "flow.fuse.d2", Binds(*this).smp(S::Edge).tex(T.x3).tex(T.x2).out(T.y2).buf(fuseBuf_, weights("d2").first, weights("d2").second), wide(q2, 6), 8);
-            add(l, "flow.fuse.d1", Binds(*this).smp(S::Edge).tex(T.y2).tex(T.x1).out(T.y1).buf(fuseBuf_, weights("d1").first, weights("d1").second), wide(q1, 4), 8);
-            add(l, "flow.fuse.head", Binds(*this).smp(S::Edge).tex(T.y1).tex(T.y1).out(T.o).buf(fuseBuf_, weights("head").first, weights("head").second), wide(q1, 2), 8);
+            add(l, "flow.fuse.e1a", Binds(*this).smp(S::Edge).tex(T.x0).tex(T.x0).out(T.x1a).buf(fuseBuf_, weights("e1a").first, weights("e1a").second), wide(q1, 4), 16);
+            add(l, "flow.fuse.e1b", Binds(*this).smp(S::Edge).tex(T.x1a).tex(T.x1a).out(T.x1).buf(fuseBuf_, weights("e1b").first, weights("e1b").second), wide(q1, 4), 16);
+            add(l, "flow.fuse.e2a", Binds(*this).smp(S::Edge).tex(T.x1).tex(T.x1).out(T.x2a).buf(fuseBuf_, weights("e2a").first, weights("e2a").second), wide(q2, 6), 16);
+            add(l, "flow.fuse.e2b", Binds(*this).smp(S::Edge).tex(T.x2a).tex(T.x2a).out(T.x2).buf(fuseBuf_, weights("e2b").first, weights("e2b").second), wide(q2, 6), 16);
+            add(l, "flow.fuse.e3a", Binds(*this).smp(S::Edge).tex(T.x2).tex(T.x2).out(T.x3a).buf(fuseBuf_, weights("e3a").first, weights("e3a").second), wide(q3, 8), 16);
+            add(l, "flow.fuse.e3b", Binds(*this).smp(S::Edge).tex(T.x3a).tex(T.x3a).out(T.x3).buf(fuseBuf_, weights("e3b").first, weights("e3b").second), wide(q3, 8), 16);
+            add(l, "flow.fuse.d2", Binds(*this).smp(S::Edge).tex(T.x3).tex(T.x2).out(T.y2).buf(fuseBuf_, weights("d2").first, weights("d2").second), wide(q2, 6), 16);
+            add(l, "flow.fuse.d1", Binds(*this).smp(S::Edge).tex(T.y2).tex(T.x1).out(T.y1).buf(fuseBuf_, weights("d1").first, weights("d1").second), wide(q1, 4), 16);
+            add(l, "flow.fuse.head", Binds(*this).smp(S::Edge).tex(T.y1).tex(T.y1).out(T.o).buf(fuseBuf_, weights("head").first, weights("head").second), wide(q1, 2), 16);
             add(l, "flow.fuse.apply", Binds(*this).ubo(slot).smp(S::Edge).tex(T.wa).tex(T.wb).tex(interpFlow)
                     .tex(T.o).out(&outputs_[p]), full, 8);
         }
