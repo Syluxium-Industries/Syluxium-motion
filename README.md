@@ -29,12 +29,12 @@ frame (pacing) and presenting them are up to the program that uses it.
 - **Optional learned fusion** (`ContextOptions::fusion`, RGBA8 frames): a small trained network
   (about 48,000 weights, run at quarter resolution) blends the generated frame with both moved source
   frames and adds a small correction. On held-out recorded clips: 8.6-11% less error, for about
-  1.5-2 ms more GPU time per frame at 1080p on an RX 7700 XT.
+  1.1-1.3 ms more GPU time per frame at 1080p on an RX 7700 XT.
 - Command buffers are pre-recorded; one timeline semaphore orders everything.
 
-Measured on an RX 7700 XT: about 1.75 ms per real frame at 720p, 2.3 ms at 1080p and 3.2 ms at 1440p
-with one generated frame; each extra generated frame adds about 0.15 ms at 1080p. Performance mode: about
-1.65 ms at 1080p. On-screen overlays such as HUDs and menus are kept in place during fast motion. Weak
+Measured on an RX 7700 XT: about 1.1 ms per real frame at 720p, 1.8 ms at 1080p and 2.8 ms at 1440p
+with one generated frame; each extra generated frame adds about 0.2 ms at 1080p. Performance mode: about
+1.2 ms at 1080p. On-screen overlays such as HUDs and menus are kept in place during fast motion. Weak
 spots: very fast motion and thin repeating patterns (fences).
 
 ## Requirements
